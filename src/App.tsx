@@ -1,0 +1,763 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Brush,
+  Camera,
+  CameraOff,
+  Download,
+  Eraser,
+  Eye,
+  EyeOff,
+  Flame,
+  Images,
+  Music,
+  Pause,
+  Play,
+  RotateCw,
+  SkipForward,
+  Snowflake,
+  Sparkles,
+  TreePine,
+  Upload,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { ChristmasScene, ChristmasSceneHandle } from './components/ChristmasScene';
+import { GalleryModal } from './components/GalleryModal';
+import { StardustOverlay } from './components/StardustOverlay';
+import { WishCreateModal, WishViewModal } from './components/WishModal';
+import { SHAPE_LABELS, THEMES } from './config/themes';
+import { ChristmasAudioEngine } from './core/audioEngine';
+import { FilteredGestureOutput } from './core/gestureController';
+import { CameraGestureEngine } from './core/mediapipeLoader';
+import {
+  compressImageFile,
+  loadPolaroids,
+  loadWishes,
+  savePolaroids,
+  saveWishes,
+} from './core/storage';
+import {
+  GestureLabel,
+  PolaroidItem,
+  SceneSettings,
+  ThemeId,
+  TreeShapeId,
+  WishItem,
+} from './types';
+
+const GESTURE_TEXT: Record<GestureLabel, string> = {
+  none: '等待手势',
+  fist: '✊ 握拳 · 聚合成树',
+  open: '🖐 五指张开 · 炸裂照片墙',
+  pinch: '👌 捏合 · 抓取/翻转卡片',
+  one: '☝️ 单指 · 切换主题',
+  two: '✌️ 双指 · 开关飘雪',
+  three: '🤟 三指 · 绽放烟花',
+};
+
+export function App() {
+  const sceneRef = useRef<ChristmasSceneHandle>(null);
+  const audioRef = useRef<ChristmasAudioEngine | null>(null);
+  const gestureEngineRef = useRef<CameraGestureEngine | null>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const audioUploadRef = useRef<HTMLInputElement>(null);
+
+  if (!audioRef.current) {
+    audioRef.current = new ChristmasAudioEngine();
+  }
+  if (!gestureEngineRef.current) {
+    gestureEngineRef.current = new CameraGestureEngine();
+  }
+
+  const [settings, setSettings] = useState<SceneSettings>({
+    theme: 'emerald',
+    shape: 'tree',
+    bloomEnabled: true,
+    bloomStrength: THEMES.emerald.bloomStrength,
+    snowEnabled: true,
+    firefliesEnabled: true,
+    autoRotate: true,
+    rotateSpeed: 1.0,
+    brushMode: false,
+    photoWallOpen: false,
+    uiHidden: false,
+  });
+
+  const [wishes, setWishes] = useState<WishItem[]>(() => loadWishes());
+  const [polaroids, setPolaroids] = useState<PolaroidItem[]>(() => loadPolaroids());
+
+  const [musicPlaying, setMusicPlaying] = useState(false);
+  const [sfxEnabled, setSfxEnabled] = useState(true);
+  const [trackName, setTrackName] = useState(() => audioRef.current!.getCurrentTrackName());
+
+  const [placingWishMode, setPlacingWishMode] = useState(false);
+  const [pendingWishCoords, setPendingWishCoords] = useState<{
+    heightRatio: number;
+    angle: number;
+  } | null>(null);
+  const [activeWish, setActiveWish] = useState<WishItem | null>(null);
+  const [galleryOpen, setGalleryOpen] = useState(false);
+
+  const [focusedPolaroid, setFocusedPolaroid] = useState<{
+    item: PolaroidItem;
+    flipped: boolean;
+  } | null>(null);
+
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [gestureStatus, setGestureStatus] = useState<'idle' | 'loading' | 'active' | 'error'>('idle');
+  const [gestureError, setGestureError] = useState<string>('');
+  const [gestureLabel, setGestureLabel] = useState<GestureLabel>('none');
+
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const lastPalmRef = useRef<{ x: number; y: number; pinch: number } | null>(null);
+  // 当前已提交的手势标签镜像，用于避免每帧重复 setState
+  const gestureLabelRef = useRef<GestureLabel>('none');
+
+  const palette = useMemo(() => THEMES[settings.theme], [settings.theme]);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
+  }, []);
+
+  // Sync CSS theme variables
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty('--bg-top', palette.bgTop);
+    root.style.setProperty('--bg-bottom', palette.bgBottom);
+    root.style.setProperty('--accent', palette.accent);
+    root.style.setProperty('--accent-rgb', palette.accentRgb);
+  }, [palette]);
+
+  // Cleanup engines on unmount
+  useEffect(() => {
+    const audio = audioRef.current;
+    const gesture = gestureEngineRef.current;
+    return () => {
+      audio?.dispose();
+      gesture?.stop(videoRef.current);
+    };
+  }, []);
+
+  const updateWishes = useCallback((next: WishItem[]) => {
+    setWishes(next);
+    saveWishes(next);
+  }, []);
+
+  const updatePolaroids = useCallback((next: PolaroidItem[]) => {
+    setPolaroids(next);
+    savePolaroids(next);
+  }, []);
+
+  const switchTheme = useCallback(
+    (themeId: ThemeId) => {
+      const nextPal = THEMES[themeId];
+      setSettings((s) => ({
+        ...s,
+        theme: themeId,
+        bloomStrength: nextPal.bloomStrength,
+      }));
+      audioRef.current?.playChime(2);
+      showToast(`已切换至「${nextPal.name}」主题`);
+    },
+    [showToast],
+  );
+
+  const switchShape = useCallback(
+    (shape: TreeShapeId) => {
+      setSettings((s) => ({
+        ...s,
+        shape,
+        photoWallOpen: shape === 'nebula' ? true : shape === 'tree' ? false : s.photoWallOpen,
+      }));
+      audioRef.current?.playChime(0);
+    },
+    [],
+  );
+
+  // Drag-and-drop & Ctrl+V instant photo replacement
+  useEffect(() => {
+    const importFiles = async (files: File[]) => {
+      const imageFiles = files.filter((f) => f.type.startsWith('image/'));
+      if (imageFiles.length === 0) return;
+      const next = [...polaroids];
+      const count = Math.min(imageFiles.length, next.length);
+      for (let i = 0; i < count; i++) {
+        try {
+          const url = await compressImageFile(imageFiles[i]);
+          next[i] = { ...next[i], imageDataUrl: url };
+        } catch {
+          // ignore
+        }
+      }
+      updatePolaroids(next);
+      audioRef.current?.playWishHang();
+      showToast(`已装入 ${count} 张拍立得照片`);
+    };
+
+    const onDragOver = (e: DragEvent) => e.preventDefault();
+    const onDrop = (e: DragEvent) => {
+      e.preventDefault();
+      if (e.dataTransfer?.files) {
+        void importFiles(Array.from(e.dataTransfer.files));
+      }
+    };
+    const onPaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      const files: File[] = [];
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith('image/')) {
+          const f = item.getAsFile();
+          if (f) files.push(f);
+        }
+      }
+      if (files.length > 0) void importFiles(files);
+    };
+
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('drop', onDrop);
+    window.addEventListener('paste', onPaste);
+    return () => {
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('drop', onDrop);
+      window.removeEventListener('paste', onPaste);
+    };
+  }, [polaroids, showToast, updatePolaroids]);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+      if (e.key === 'h' || e.key === 'H') {
+        setSettings((s) => ({ ...s, uiHidden: !s.uiHidden }));
+      } else if (e.code === 'Space') {
+        e.preventDefault();
+        setSettings((s) => {
+          const nextShape = s.shape === 'tree' ? 'nebula' : 'tree';
+          return {
+            ...s,
+            shape: nextShape,
+            photoWallOpen: nextShape === 'nebula',
+          };
+        });
+      } else if (e.key === 'f' || e.key === 'F') {
+        sceneRef.current?.launchFirework();
+      } else if (e.key === 't' || e.key === 'T') {
+        const order: ThemeId[] = ['emerald', 'aurora', 'candy', 'cyber'];
+        const nextId = order[(order.indexOf(settings.theme) + 1) % order.length];
+        switchTheme(nextId);
+      } else if (['1', '2', '3', '4', '5'].includes(e.key)) {
+        const idx = Number(e.key) - 1;
+        if (SHAPE_LABELS[idx]) switchShape(SHAPE_LABELS[idx].id);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [settings.theme, switchShape, switchTheme]);
+
+  // Handle filtered gesture commands
+  const handleGestureOutput = useCallback(
+    (out: FilteredGestureOutput) => {
+      // 手势引擎以 ~60fps 回调。setState 传入相同值时 React 虽会跳过重渲染，
+      // 但每帧仍要走一次调度。用 ref 提前比较，只有真正变化才 set。
+      if (out.committedLabel !== gestureLabelRef.current) {
+        gestureLabelRef.current = out.committedLabel;
+        setGestureLabel(out.committedLabel);
+      }
+
+      // Smooth 6DOF palm rotation & pinch zoom
+      if (out.committedLabel !== 'none') {
+        const prev = lastPalmRef.current;
+        if (prev && (out.committedLabel === 'fist' || out.committedLabel === 'open')) {
+          const dx = out.palmX - prev.x;
+          const dy = out.palmY - prev.y;
+          if (Math.abs(dx) > 0.002 || Math.abs(dy) > 0.002) {
+            sceneRef.current?.rotateByGesture(dx, dy);
+          }
+        }
+        lastPalmRef.current = { x: out.palmX, y: out.palmY, pinch: out.pinchDist };
+      } else {
+        lastPalmRef.current = null;
+      }
+
+      if (!out.justCommitted) return;
+
+      if (out.committedLabel === 'fist') {
+        switchShape('tree');
+      } else if (out.committedLabel === 'open') {
+        switchShape('nebula');
+      } else if (out.committedLabel === 'pinch') {
+        if (focusedPolaroid) {
+          sceneRef.current?.flipFocusedPolaroid();
+        } else {
+          sceneRef.current?.focusRandomPolaroid();
+        }
+      } else if (out.committedLabel === 'one') {
+        const order: ThemeId[] = ['emerald', 'aurora', 'candy', 'cyber'];
+        setSettings((s) => {
+          const next = order[(order.indexOf(s.theme) + 1) % order.length];
+          return { ...s, theme: next, bloomStrength: THEMES[next].bloomStrength };
+        });
+        audioRef.current?.playChime(2);
+      } else if (out.committedLabel === 'two') {
+        setSettings((s) => ({ ...s, snowEnabled: !s.snowEnabled }));
+      } else if (out.committedLabel === 'three') {
+        sceneRef.current?.launchFirework();
+      }
+    },
+    [focusedPolaroid, switchShape],
+  );
+
+  const toggleCameraGesture = async () => {
+    if (cameraOpen) {
+      gestureEngineRef.current?.stop(videoRef.current);
+      setCameraOpen(false);
+      setGestureStatus('idle');
+      gestureLabelRef.current = 'none';
+      setGestureLabel('none');
+      return;
+    }
+    setCameraOpen(true);
+    setGestureError('');
+    // Wait a tick for <video> to mount
+    window.setTimeout(() => {
+      if (videoRef.current) {
+        void gestureEngineRef.current?.start(
+          videoRef.current,
+          handleGestureOutput,
+          (status, errMsg) => {
+            setGestureStatus(status);
+            if (errMsg) {
+              setGestureError(errMsg);
+              showToast(errMsg);
+            }
+          },
+        );
+      }
+    }, 60);
+  };
+
+  const handleToggleMusic = () => {
+    const playing = audioRef.current!.toggleMusic();
+    setMusicPlaying(playing);
+    setTrackName(audioRef.current!.getCurrentTrackName());
+  };
+
+  const handleNextTrack = () => {
+    const name = audioRef.current!.nextTrack();
+    setTrackName(name);
+    showToast(`曲目：${name}`);
+  };
+
+  const handleExportSnapshot = () => {
+    const dataUrl = sceneRef.current?.exportSnapshot();
+    if (!dataUrl) return;
+    const link = document.createElement('a');
+    link.download = `lumiere-christmas-tree-${Date.now()}.png`;
+    link.href = dataUrl;
+    link.click();
+    audioRef.current?.playChime(4);
+    showToast('已导出高清 PNG 明信片快照');
+  };
+
+  return (
+    <div className="app-shell">
+      {/* 3D Particle Christmas Tree & Postprocessing Canvas */}
+      <ChristmasScene
+        ref={sceneRef}
+        settings={settings}
+        wishes={wishes}
+        polaroids={polaroids}
+        placingWishMode={placingWishMode}
+        onSelectWish={(wish) => {
+          audioRef.current?.playChime(3);
+          setActiveWish(wish);
+        }}
+        onPlaceWishAt={(heightRatio, angle) => {
+          setPlacingWishMode(false);
+          setPendingWishCoords({ heightRatio, angle });
+        }}
+        onFocusPolaroidChange={(item, flipped) => {
+          setFocusedPolaroid(item ? { item, flipped } : null);
+        }}
+        onFireworkBurst={() => audioRef.current?.playSparkleBurst()}
+      />
+
+      {/* Pointer 2D Stardust Trail */}
+      <StardustOverlay accentColor={palette.accent} />
+
+      {/* Main Glassmorphism HUD */}
+      <div className={`hud-layer ${settings.uiHidden ? 'hidden' : ''}`}>
+        <div className="top-bar">
+          <div className="glass-card brand-card">
+            <div className="brand-title">
+              <TreePine size={18} style={{ color: palette.accent }} />
+              <span>Lumière Tree Studio</span>
+            </div>
+            <div className="brand-sub">
+              {palette.name} · 12,000 粒子 · 拖拽旋转 / 双击放烟花 / H 隐匿界面
+            </div>
+          </div>
+
+          <div className="top-actions">
+            {/* Music Bar */}
+            <div className="pill-btn" style={{ gap: 8 }}>
+              <button
+                className="icon-btn"
+                style={{ width: 24, height: 24 }}
+                onClick={handleToggleMusic}
+                title={musicPlaying ? '暂停音乐' : '播放八音盒'}
+              >
+                {musicPlaying ? <Pause size={12} /> : <Play size={12} />}
+              </button>
+              <span
+                style={{ maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                onClick={handleToggleMusic}
+              >
+                <Music size={12} style={{ display: 'inline', marginRight: 4 }} />
+                {trackName}
+              </span>
+              <button
+                className="icon-btn"
+                style={{ width: 24, height: 24 }}
+                onClick={handleNextTrack}
+                title="下一首"
+              >
+                <SkipForward size={12} />
+              </button>
+              <button
+                className="icon-btn"
+                style={{ width: 24, height: 24 }}
+                onClick={() => audioUploadRef.current?.click()}
+                title="导入本地音频 MP3/WAV"
+              >
+                <Upload size={12} />
+              </button>
+            </div>
+
+            <button
+              className={`pill-btn ${sfxEnabled ? 'active' : ''}`}
+              onClick={() => {
+                const next = !sfxEnabled;
+                setSfxEnabled(next);
+                audioRef.current?.setSfxEnabled(next);
+              }}
+              title="交互音效开关"
+            >
+              {sfxEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
+            </button>
+
+            <button
+              className={`pill-btn ${cameraOpen ? 'active' : ''}`}
+              onClick={() => void toggleCameraGesture()}
+            >
+              {cameraOpen ? <CameraOff size={14} /> : <Camera size={14} />}
+              <span>{cameraOpen ? '关闭手势' : '摄像头手势'}</span>
+            </button>
+
+            <button className="pill-btn" onClick={handleExportSnapshot} title="导出高清 PNG">
+              <Download size={14} />
+              <span>导出快照</span>
+            </button>
+
+            <button
+              className="pill-btn"
+              onClick={() => setSettings((s) => ({ ...s, uiHidden: true }))}
+              title="隐藏 UI (快捷键 H)"
+            >
+              <EyeOff size={14} />
+            </button>
+          </div>
+        </div>
+
+        {/* Left Studio Panel: Morphing Shapes, Themes, Atmosphere */}
+        <aside className="glass-card left-panel">
+          <div>
+            <div className="section-label">粒子形态 (1-5)</div>
+            <div className="shape-grid">
+              {SHAPE_LABELS.map((item) => (
+                <button
+                  key={item.id}
+                  className={`chip-btn ${settings.shape === item.id ? 'active' : ''}`}
+                  onClick={() => switchShape(item.id)}
+                  title={item.hint}
+                >
+                  <span>{item.icon}</span>
+                  <span>{item.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div className="section-label">节日主题 (T)</div>
+            <div className="theme-list">
+              {(Object.keys(THEMES) as ThemeId[]).map((tid) => {
+                const t = THEMES[tid];
+                return (
+                  <button
+                    key={tid}
+                    className={`theme-row ${settings.theme === tid ? 'active' : ''}`}
+                    onClick={() => switchTheme(tid)}
+                  >
+                    <span>{t.name}</span>
+                    <span
+                      className="theme-dot"
+                      style={{ backgroundColor: t.accent, boxShadow: `0 0 8px ${t.accent}` }}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <div className="section-label">光影与氛围</div>
+            <div className="toggle-grid">
+              <button
+                className={`chip-btn ${settings.snowEnabled ? 'active' : ''}`}
+                onClick={() => setSettings((s) => ({ ...s, snowEnabled: !s.snowEnabled }))}
+              >
+                <Snowflake size={13} />
+                <span>飘雪</span>
+              </button>
+              <button
+                className={`chip-btn ${settings.firefliesEnabled ? 'active' : ''}`}
+                onClick={() =>
+                  setSettings((s) => ({ ...s, firefliesEnabled: !s.firefliesEnabled }))
+                }
+              >
+                <Sparkles size={13} />
+                <span>萤火</span>
+              </button>
+              <button
+                className={`chip-btn ${settings.autoRotate ? 'active' : ''}`}
+                onClick={() => setSettings((s) => ({ ...s, autoRotate: !s.autoRotate }))}
+              >
+                <RotateCw size={13} />
+                <span>自转</span>
+              </button>
+              <button
+                className={`chip-btn ${settings.bloomEnabled ? 'active' : ''}`}
+                onClick={() => setSettings((s) => ({ ...s, bloomEnabled: !s.bloomEnabled }))}
+              >
+                <Flame size={13} />
+                <span>泛光</span>
+              </button>
+            </div>
+          </div>
+
+          <label className="slider-row">
+            <span>泛光强度 ({settings.bloomStrength.toFixed(2)})</span>
+            <input
+              type="range"
+              min={0}
+              max={1.8}
+              step={0.05}
+              value={settings.bloomStrength}
+              onChange={(e) =>
+                setSettings((s) => ({ ...s, bloomStrength: Number(e.target.value) }))
+              }
+            />
+          </label>
+        </aside>
+
+        {/* Bottom Dock */}
+        <div className="glass-card bottom-dock">
+          <button
+            className={`pill-btn ${settings.photoWallOpen ? 'active' : ''}`}
+            onClick={() =>
+              setSettings((s) => ({ ...s, photoWallOpen: !s.photoWallOpen }))
+            }
+          >
+            <Images size={14} />
+            <span>{settings.photoWallOpen ? '收起照片墙' : '展开照片墙'}</span>
+          </button>
+
+          <button className="pill-btn" onClick={() => setGalleryOpen(true)}>
+            <Upload size={14} />
+            <span>相册管理</span>
+          </button>
+
+          <button
+            className={`pill-btn ${placingWishMode ? 'active' : ''}`}
+            onClick={() => {
+              if (settings.shape !== 'tree') switchShape('tree');
+              setPlacingWishMode((v) => !v);
+              showToast(placingWishMode ? '已取消挂灯' : '请在圣诞树表面点击要挂许愿灯的位置');
+            }}
+          >
+            <Sparkles size={14} />
+            <span>{placingWishMode ? '取消挂灯' : `挂许愿灯 (${wishes.length})`}</span>
+          </button>
+
+          <button
+            className={`pill-btn ${settings.brushMode ? 'active' : ''}`}
+            onClick={() => {
+              const next = !settings.brushMode;
+              setSettings((s) => ({ ...s, brushMode: next }));
+              showToast(next ? '3D 空气画笔已开启：按住左键在空中画光' : '已退出画笔模式');
+            }}
+          >
+            <Brush size={14} />
+            <span>{settings.brushMode ? '画笔绘制中' : '3D 光笔'}</span>
+          </button>
+
+          {settings.brushMode && (
+            <button
+              className="pill-btn"
+              onClick={() => sceneRef.current?.clearBrushTrails()}
+              title="清空 3D 画笔轨迹"
+            >
+              <Eraser size={14} />
+              <span>清画笔</span>
+            </button>
+          )}
+
+          <button
+            className="pill-btn"
+            onClick={() => sceneRef.current?.launchFirework()}
+          >
+            <Flame size={14} />
+            <span>放烟花 (F)</span>
+          </button>
+        </div>
+
+        {/* Placing Wish Banner */}
+        {placingWishMode && (
+          <div className="glass-card placing-banner">
+            <span>点击圣诞树任意枝桠位置，即可挂载你的专属发光许愿灯</span>
+            <button className="mini-btn" onClick={() => setPlacingWishMode(false)}>
+              取消
+            </button>
+          </div>
+        )}
+
+        {/* Polaroid Focus Hint */}
+        {focusedPolaroid && (
+          <div className="glass-card polaroid-focus-hint">
+            <span>
+              正在查看「{focusedPolaroid.item.title}」·{' '}
+              {focusedPolaroid.flipped ? '明信片背面寄语' : '拍立得正面'}
+            </span>
+            <button
+              className="mini-btn"
+              onClick={() => sceneRef.current?.flipFocusedPolaroid()}
+            >
+              翻转 180°
+            </button>
+          </div>
+        )}
+
+        {/* Camera Gesture Monitor Card */}
+        {cameraOpen && (
+          <div className="glass-card camera-card">
+            <div className="camera-preview-wrap">
+              <video ref={videoRef} className="camera-video" playsInline muted />
+              <div className="gesture-badge">
+                {gestureStatus === 'loading'
+                  ? '加载手势模型...'
+                  : gestureStatus === 'error'
+                    ? '摄像头受限'
+                    : GESTURE_TEXT[gestureLabel]}
+              </div>
+            </div>
+            {gestureError ? (
+              <div className="gesture-legend" style={{ color: '#ff8fa3' }}>
+                {gestureError}
+              </div>
+            ) : (
+              <div className="gesture-legend">
+                ✊ 握拳聚合 · 🖐 张开炸裂 · 👌 捏合翻卡
+                <br />
+                ☝️ 换主题 · ✌️ 开关雪 · 🤟 放烟花
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Unhide button when UI is hidden */}
+      {settings.uiHidden && (
+        <button
+          className="pill-btn unhide-fab"
+          onClick={() => setSettings((s) => ({ ...s, uiHidden: false }))}
+        >
+          <Eye size={14} />
+          <span>恢复界面 (H)</span>
+        </button>
+      )}
+
+      {/* Toast Notification */}
+      {toast && <div className="glass-card toast-banner">{toast}</div>}
+
+      {/* Modals */}
+      {pendingWishCoords && (
+        <WishCreateModal
+          accentColor={palette.accent}
+          onClose={() => setPendingWishCoords(null)}
+          onConfirm={(author, message, color) => {
+            const newWish: WishItem = {
+              id: `wish-${Date.now()}`,
+              author,
+              message,
+              color,
+              createdAt: Date.now(),
+              heightRatio: pendingWishCoords.heightRatio,
+              angle: pendingWishCoords.angle,
+            };
+            updateWishes([...wishes, newWish]);
+            setPendingWishCoords(null);
+            audioRef.current?.playWishHang();
+            showToast(`「${author}」的许愿灯已点亮！`);
+          }}
+        />
+      )}
+
+      {activeWish && (
+        <WishViewModal
+          wish={activeWish}
+          onClose={() => setActiveWish(null)}
+          onDelete={(id) => {
+            updateWishes(wishes.filter((w) => w.id !== id));
+            setActiveWish(null);
+            showToast('已摘下许愿灯');
+          }}
+        />
+      )}
+
+      {galleryOpen && (
+        <GalleryModal
+          polaroids={polaroids}
+          accentColor={palette.accent}
+          onUpdatePolaroids={updatePolaroids}
+          onClose={() => setGalleryOpen(false)}
+        />
+      )}
+
+      <input
+        ref={audioUploadRef}
+        type="file"
+        accept="audio/*"
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) {
+            const name = audioRef.current!.loadCustomAudio(f);
+            setMusicPlaying(true);
+            setTrackName(`♪ ${name}`);
+            showToast(`正在循环播放：${name}`);
+          }
+          e.target.value = '';
+        }}
+      />
+    </div>
+  );
+}
+
+export default App;
