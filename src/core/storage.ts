@@ -3,6 +3,29 @@ import { PolaroidItem, WishItem } from '../types';
 
 const WISHES_KEY = 'lumiere_tree_wishes_v1';
 const POLAROIDS_KEY = 'lumiere_tree_polaroids_v1';
+const AUTOSTART_CAMERA_KEY = 'lumiere_tree_autostart_camera_v1';
+
+/**
+ * 是否允许开机自动启动摄像头手势。
+ * 默认开启：首次访问由浏览器弹一次授权框，之后每次打开页面都自动进入手势模式。
+ */
+export function loadAutoStartCamera(): boolean {
+  try {
+    const raw = localStorage.getItem(AUTOSTART_CAMERA_KEY);
+    if (raw === null) return true;
+    return raw === '1';
+  } catch {
+    return true;
+  }
+}
+
+export function saveAutoStartCamera(enabled: boolean): void {
+  try {
+    localStorage.setItem(AUTOSTART_CAMERA_KEY, enabled ? '1' : '0');
+  } catch {
+    // ignore quota errors
+  }
+}
 
 export function loadWishes(): WishItem[] {
   try {

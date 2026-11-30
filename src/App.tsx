@@ -20,6 +20,7 @@ import {
   Upload,
   Volume2,
   VolumeX,
+  Zap,
 } from 'lucide-react';
 import { ChristmasScene, ChristmasSceneHandle } from './components/ChristmasScene';
 import { GalleryModal } from './components/GalleryModal';
@@ -31,8 +32,10 @@ import { FilteredGestureOutput } from './core/gestureController';
 import { CameraGestureEngine } from './core/mediapipeLoader';
 import {
   compressImageFile,
+  loadAutoStartCamera,
   loadPolaroids,
   loadWishes,
+  saveAutoStartCamera,
   savePolaroids,
   saveWishes,
 } from './core/storage';
@@ -107,6 +110,7 @@ export function App() {
   const [gestureStatus, setGestureStatus] = useState<'idle' | 'loading' | 'active' | 'error'>('idle');
   const [gestureError, setGestureError] = useState<string>('');
   const [gestureLabel, setGestureLabel] = useState<GestureLabel>('none');
+  const [autoStartCamera, setAutoStartCamera] = useState<boolean>(() => loadAutoStartCamera());
 
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -313,18 +317,11 @@ export function App() {
     [focusedPolaroid, switchShape],
   );
 
-  const toggleCameraGesture = async () => {
-    if (cameraOpen) {
-      gestureEngineRef.current?.stop(videoRef.current);
-      setCameraOpen(false);
-      setGestureStatus('idle');
-      gestureLabelRef.current = 'none';
-      setGestureLabel('none');
-      return;
-    }
+  /** 启动摄像头 + 手势引擎。抽出来给手动点击和自动启动共用。 */
+  const startCameraGesture = useCallback(() => {
     setCameraOpen(true);
     setGestureError('');
-    // Wait a tick for <video> to mount
+    // 等 <video> 挂载到 DOM 后再取流
     window.setTimeout(() => {
       if (videoRef.current) {
         void gestureEngineRef.current?.start(
@@ -340,7 +337,55 @@ export function App() {
         );
       }
     }, 60);
+  }, [handleGestureOutput, showToast]);
+
+  const toggleCameraGesture = async () => {
+    if (cameraOpen) {
+      gestureEngineRef.current?.stop(videoRef.current);
+      setCameraOpen(false);
+      setGestureStatus('idle');
+      gestureLabelRef.current = 'none';
+      setGestureLabel('none');
+      return;
+    }
+    startCameraGesture();
   };
+
+  /**
+   * 进页面即自动启动摄像头。
+   *
+   * 直接调用 getUserMedia：
+   *   - 从未授权：浏览器弹出原生权限框，用户点「允许」即可
+   *   - 已授权：静默开启，无任何弹窗
+   *   - 曾被拒绝：getUserMedia 立刻抛 NotAllowedError，捕获后给出重新开启的引导
+   *
+   * 浏览器的权限弹窗本身无法用代码跳过（安全机制），但「每次都要点按钮」这件事已经消除。
+   * 延迟 400ms 是为了让 WebGL 场景先完成首帧，避免启动摄像头时主线程争抢导致卡顿感。
+   */
+  useEffect(() => {
+    if (!autoStartCamera) return;
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      startCameraGesture();
+    }, 400);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoStartCamera]);
+
+  const handleToggleAutoStart = useCallback(() => {
+    setAutoStartCamera((prev) => {
+      const next = !prev;
+      saveAutoStartCamera(next);
+      showToast(next ? '已开启：进入页面自动启动手势' : '已关闭自动启动手势');
+      return next;
+    });
+  }, [showToast]);
 
   const handleToggleMusic = () => {
     const playing = audioRef.current!.toggleMusic();
@@ -458,6 +503,19 @@ export function App() {
             >
               {cameraOpen ? <CameraOff size={14} /> : <Camera size={14} />}
               <span>{cameraOpen ? '关闭手势' : '摄像头手势'}</span>
+            </button>
+
+            <button
+              className={`pill-btn ${autoStartCamera ? 'active' : ''}`}
+              onClick={handleToggleAutoStart}
+              title={
+                autoStartCamera
+                  ? '已开启：每次进入页面自动启动手势（需已授权摄像头）'
+                  : '已关闭：需要手动点击「摄像头手势」'
+              }
+            >
+              <Zap size={14} />
+              <span>{autoStartCamera ? '自动启动' : '手动启动'}</span>
             </button>
 
             <button className="pill-btn" onClick={handleExportSnapshot} title="导出高清 PNG">
@@ -670,6 +728,15 @@ export function App() {
             {gestureError ? (
               <div className="gesture-legend" style={{ color: '#ff8fa3' }}>
                 {gestureError}
+                <div style={{ marginTop: 8 }}>
+                  <button
+                    className="mini-btn"
+                    onClick={() => startCameraGesture()}
+                    title="改完权限设置后点这里重试，无需刷新页面"
+                  >
+                    已允许，重试
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="gesture-legend">

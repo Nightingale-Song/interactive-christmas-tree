@@ -55,7 +55,14 @@ export class CameraGestureEngine {
     onStatus('loading');
 
     if (!navigator.mediaDevices?.getUserMedia) {
-      onStatus('error', '当前浏览器不支持摄像头接口（需 localhost 或 HTTPS）');
+      // 常见于用 file:// 直接打开 index.html，浏览器会禁用摄像头接口
+      const isFileProtocol = window.location.protocol === 'file:';
+      onStatus(
+        'error',
+        isFileProtocol
+          ? '用 file:// 打开时浏览器禁止调用摄像头。请改用 http://localhost 访问（运行 pnpm dev）。'
+          : '当前浏览器不支持摄像头接口，需要 HTTPS 或 localhost 环境。',
+      );
       return;
     }
 
@@ -66,8 +73,28 @@ export class CameraGestureEngine {
       });
       videoEl.srcObject = this.stream;
       await videoEl.play();
-    } catch {
-      onStatus('error', '无法访问摄像头，请检查权限或继续使用鼠标/键盘交互');
+    } catch (err) {
+      // 区分具体原因，才能给出准确的引导，而不是笼统的「检查权限」
+      const e = err as { name?: string };
+      let msg: string;
+      switch (e?.name) {
+        case 'NotAllowedError':
+        case 'SecurityError':
+          msg =
+            '摄像头被拦截。请点击地址栏左侧的锁图标 → 摄像头 → 允许，然后刷新页面即可自动开启。';
+          break;
+        case 'NotFoundError':
+        case 'OverconstrainedError':
+          msg = '没有检测到可用摄像头，已自动切换到鼠标操作模式。';
+          break;
+        case 'NotReadableError':
+        case 'AbortError':
+          msg = '摄像头被其他程序占用（如会议软件），关闭后刷新页面重试。';
+          break;
+        default:
+          msg = '无法访问摄像头，可继续使用鼠标 / 键盘操作全部功能。';
+      }
+      onStatus('error', msg);
       return;
     }
 
