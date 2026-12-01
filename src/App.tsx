@@ -23,6 +23,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { ChristmasScene, ChristmasSceneHandle } from './components/ChristmasScene';
+import { PARTICLE_COUNT } from './core/treeGeometry';
 import { GalleryModal } from './components/GalleryModal';
 import { StardustOverlay } from './components/StardustOverlay';
 import { WishCreateModal, WishViewModal } from './components/WishModal';
@@ -118,6 +119,46 @@ export function App() {
   // 当前已提交的手势标签镜像，用于避免每帧重复 setState
   const gestureLabelRef = useRef<GestureLabel>('none');
 
+  // 首次进入引导：只显示一次，之后靠 localStorage 记住
+  const ONBOARD_KEY = 'lumiere_tree_onboarded_v1';
+  const [showOnboarding, setShowOnboarding] = useState(false);
+
+  const dismissOnboarding = useCallback(() => {
+    setShowOnboarding(false);
+    try {
+      localStorage.setItem(ONBOARD_KEY, '1');
+    } catch {
+      // localStorage 不可用时静默忽略，仅是引导，不影响功能
+    }
+  }, []);
+
+  /**
+   * 稍等片刻再浮出引导，避免和首屏加载层、摄像头权限框抢注意力。
+   * 用户一旦有任何真实操作（拖拽、按键、点击画面），立即自动收起。
+   */
+  useEffect(() => {
+    let seen = false;
+    try {
+      seen = localStorage.getItem(ONBOARD_KEY) === '1';
+    } catch {
+      seen = false;
+    }
+    if (seen) return;
+
+    const showTimer = window.setTimeout(() => setShowOnboarding(true), 3000);
+
+    const autoDismiss = () => dismissOnboarding();
+    // 捕获阶段监听，保证任何交互都能第一时间收起提示
+    window.addEventListener('pointerdown', autoDismiss, { capture: true, once: true });
+    window.addEventListener('keydown', autoDismiss, { capture: true, once: true });
+
+    return () => {
+      window.clearTimeout(showTimer);
+      window.removeEventListener('pointerdown', autoDismiss, { capture: true } as EventListenerOptions);
+      window.removeEventListener('keydown', autoDismiss, { capture: true } as EventListenerOptions);
+    };
+  }, [dismissOnboarding]);
+
   const palette = useMemo(() => THEMES[settings.theme], [settings.theme]);
 
   const showToast = useCallback((msg: string) => {
@@ -134,6 +175,27 @@ export function App() {
     root.style.setProperty('--accent', palette.accent);
     root.style.setProperty('--accent-rgb', palette.accentRgb);
   }, [palette]);
+
+  /**
+   * 移除首屏加载层。
+   * 等两帧再淡出，确保 WebGL 已经画出了第一帧内容，
+   * 否则会看到「遮罩消失瞬间画面仍是黑的」那种突兀感。
+   */
+  useEffect(() => {
+    const splash = document.getElementById('boot-splash');
+    if (!splash) return;
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        splash.classList.add('is-out');
+        window.setTimeout(() => splash.remove(), 700);
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
+  }, []);
 
   // Cleanup engines on unmount
   useEffect(() => {
@@ -445,43 +507,37 @@ export function App() {
               <span>Lumière Tree Studio</span>
             </div>
             <div className="brand-sub">
-              {palette.name} · 12,000 粒子 · 拖拽旋转 / 双击放烟花 / H 隐匿界面
+              {palette.name} · {PARTICLE_COUNT.toLocaleString()} 粒子 · 拖拽旋转 / 双击放烟花 / H 隐匿界面
             </div>
           </div>
 
           <div className="top-actions">
-            {/* Music Bar */}
-            <div className="pill-btn" style={{ gap: 8 }}>
+            {/* 音乐控制条 */}
+            <div className="music-bar">
               <button
                 className="icon-btn"
-                style={{ width: 24, height: 24 }}
                 onClick={handleToggleMusic}
                 title={musicPlaying ? '暂停音乐' : '播放八音盒'}
               >
-                {musicPlaying ? <Pause size={12} /> : <Play size={12} />}
+                {musicPlaying ? <Pause size={13} /> : <Play size={13} />}
               </button>
-              <span
-                style={{ maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+              <button
+                className="music-track"
                 onClick={handleToggleMusic}
+                title={trackName}
               >
-                <Music size={12} style={{ display: 'inline', marginRight: 4 }} />
-                {trackName}
-              </span>
-              <button
-                className="icon-btn"
-                style={{ width: 24, height: 24 }}
-                onClick={handleNextTrack}
-                title="下一首"
-              >
-                <SkipForward size={12} />
+                <Music size={12} />
+                <span>{trackName}</span>
+              </button>
+              <button className="icon-btn" onClick={handleNextTrack} title="下一首">
+                <SkipForward size={13} />
               </button>
               <button
                 className="icon-btn"
-                style={{ width: 24, height: 24 }}
                 onClick={() => audioUploadRef.current?.click()}
                 title="导入本地音频 MP3/WAV"
               >
-                <Upload size={12} />
+                <Upload size={13} />
               </button>
             </div>
 
@@ -566,7 +622,8 @@ export function App() {
                     <span>{t.name}</span>
                     <span
                       className="theme-dot"
-                      style={{ backgroundColor: t.accent, boxShadow: `0 0 8px ${t.accent}` }}
+                      // currentColor 驱动发光，与 CSS 中的 box-shadow: 0 0 10px currentColor 配合
+                      style={{ backgroundColor: t.accent, color: t.accent }}
                     />
                   </button>
                 );
@@ -692,6 +749,25 @@ export function App() {
             <span>点击圣诞树任意枝桠位置，即可挂载你的专属发光许愿灯</span>
             <button className="mini-btn" onClick={() => setPlacingWishMode(false)}>
               取消
+            </button>
+          </div>
+        )}
+
+        {/* 首次进入引导：新用户不知道能做什么，静默等待 3 秒后浮现 */}
+        {showOnboarding && (
+          <div className="glass-card onboarding-hint">
+            <div className="onboarding-title">可以这样玩</div>
+            <ul className="onboarding-list">
+              <li>
+                <kbd>拖拽</kbd> 旋转视角 · <kbd>双击</kbd> 放烟花
+              </li>
+              <li>
+                左侧选形态与主题，或按 <kbd>1</kbd>~<kbd>5</kbd> / <kbd>T</kbd> 切换
+              </li>
+              <li>允许摄像头后，握拳成树、张开炸裂</li>
+            </ul>
+            <button className="mini-btn" onClick={dismissOnboarding}>
+              知道了
             </button>
           </div>
         )}

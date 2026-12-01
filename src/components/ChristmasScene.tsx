@@ -228,7 +228,9 @@ export const ChristmasScene = React.forwardRef<ChristmasSceneHandle, ChristmasSc
       const treeRoot = new THREE.Group();
       scene.add(treeRoot);
 
-      // 1. Main Morphing Particle Tree (12,000 particles)
+      // 1. Main Morphing Particle Tree
+      // 粒子数已按设备能力探测（见 treeGeometry.detectParticleBudget），
+      // 弱设备 / 手机自动降到 3200~6000，避免一开始就卡成幻灯片。
       const initialPalette = THEMES[settingsRef.current.theme];
       const initialTargets = buildShapeTargets(settingsRef.current.shape, initialPalette);
       const currentPositions = new Float32Array(initialTargets.positions);
@@ -1142,6 +1144,11 @@ export const ChristmasScene = React.forwardRef<ChristmasSceneHandle, ChristmasSc
             : settings.brushMode
               ? 'cell'
               : 'grab',
+          // 关键：阻止浏览器把单指拖拽解释成页面滚动、把双指解释成缩放页面，
+          // 否则移动端根本没法拖动旋转视角。
+          touchAction: 'none',
+          // 移动端长按会弹出系统菜单，干扰画笔画线
+          WebkitTouchCallout: 'none',
         }}
       />
     );

@@ -1,7 +1,39 @@
 import * as THREE from 'three';
 import { ThemePalette, TreeShapeId } from '../types';
 
-export const PARTICLE_COUNT = 12000;
+/**
+ * 粒子数量按设备能力自适应。
+ *
+ * 桌面独显跑 12000 毫无压力；但手机、集显笔记本、省电模式下，
+ * 每帧要处理的顶点数与泛光后处理开销会直接拖垮帧率。
+ * 先用显存与核心数做一次粗判，再交给运行时帧率监测兜底微调。
+ */
+export function detectParticleBudget(): number {
+  if (typeof navigator === 'undefined') return 12000;
+
+  const ua = navigator.userAgent;
+  const isMobile = /Android|iPhone|iPad|iPod|Mobile|HarmonyOS/i.test(ua);
+  const cores = navigator.hardwareConcurrency || 4;
+  // deviceMemory 仅 Chromium 支持，缺失时按 4GB 保守估计
+  const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4;
+  const dpr = window.devicePixelRatio || 1;
+
+  if (isMobile) {
+    // 手机屏幕小、GPU 弱，粒子数降一个数量级仍然很好看
+    return cores >= 8 && mem >= 6 ? 5000 : 3200;
+  }
+  if (cores <= 4 || mem <= 4) return 6000;
+  if (dpr > 2.5) return 9000; // 4K/高分屏，填充率吃紧
+  return 12000;
+}
+
+/** 运行时可变：由场景组件在启动时按上面探测结果赋值 */
+export let PARTICLE_COUNT = detectParticleBudget();
+
+export function setParticleCount(n: number): void {
+  PARTICLE_COUNT = n;
+}
+
 export const TREE_HEIGHT = 17.5;
 export const TREE_BASE_RADIUS = 7.2;
 

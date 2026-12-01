@@ -3,10 +3,76 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#030807" />
+    <meta name="description" content="Lumière Tree — 交互式 3D 粒子圣诞树，支持手势控制、照片墙与许愿灯" />
     <title>Lumière Tree · 交互式 3D 圣诞树工坊</title>
+
+    <!-- 字体：衬线标题 + 无衬线正文，建立视觉层次。
+         preconnect 减少握手延迟，display=swap 避免字体加载阻塞首屏。 -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Inter:wght@300;400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
   </head>
   <body>
     <div id="root"></div>
+
+    <!-- 首屏加载层：3D 场景初始化约需数百毫秒，此层避免用户看到空屏。
+         React 挂载后由 App 移除，并有淡出过渡。 -->
+    <div id="boot-splash" aria-hidden="true">
+      <div class="boot-mark">Lumière</div>
+      <div class="boot-line"><i></i></div>
+    </div>
+    <style>
+      #boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 22px;
+        background:
+          radial-gradient(ellipse 120% 80% at 50% 32%, #0b1d17 0%, #030807 72%);
+        transition: opacity 620ms cubic-bezier(0.16, 1, 0.3, 1);
+      }
+      #boot-splash.is-out {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .boot-mark {
+        font-family: "Cormorant Garamond", "Noto Serif SC", Georgia, serif;
+        font-size: 30px;
+        font-weight: 500;
+        letter-spacing: 0.16em;
+        text-indent: 0.16em;
+        color: rgba(255, 255, 255, 0.86);
+      }
+      .boot-line {
+        width: 132px;
+        height: 1px;
+        background: rgba(255, 255, 255, 0.1);
+        overflow: hidden;
+      }
+      .boot-line i {
+        display: block;
+        width: 40%;
+        height: 100%;
+        background: linear-gradient(90deg, transparent, #f5c85c, transparent);
+        animation: bootSweep 1.15s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+      }
+      @keyframes bootSweep {
+        0% { transform: translateX(-120%); }
+        100% { transform: translateX(360%); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .boot-line i { animation: none; width: 100%; opacity: 0.5; }
+      }
+    </style>
+
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
