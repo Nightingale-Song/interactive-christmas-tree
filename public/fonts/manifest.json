@@ -1,0 +1,27 @@
+﻿[
+    {
+        "file":  "cormorant-garamond-500.woff2",
+        "family":  "Cormorant Garamond",
+        "weight":  "500"
+    },
+    {
+        "file":  "cormorant-garamond-600.woff2",
+        "family":  "Cormorant Garamond",
+        "weight":  "600"
+    },
+    {
+        "file":  "inter-400.woff2",
+        "family":  "Inter",
+        "weight":  "400"
+    },
+    {
+        "file":  "inter-500.woff2",
+        "family":  "Inter",
+        "weight":  "500"
+    },
+    {
+        "file":  "inter-600.woff2",
+        "family":  "Inter",
+        "weight":  "600"
+    }
+]

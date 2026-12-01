@@ -1,4 +1,53 @@
 /* ============================================================
+   自托管字体
+   ------------------------------------------------------------
+   原方案是 <link> 直连 Google Fonts。实测在受限网络下，
+   外网样式表请求会挂起，把首屏拖到 25 秒（本地仅 1.4 秒）。
+   改为自托管 latin 子集，共 5 个 woff2 约 215KB，零外部依赖。
+   font-display: swap 保证字体未就绪时先用系统字体渲染。
+   ============================================================ */
+
+@font-face {
+  font-family: "Cormorant Garamond";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./fonts/cormorant-garamond-500.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Cormorant Garamond";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./fonts/cormorant-garamond-600.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/inter-400.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./fonts/inter-500.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./fonts/inter-600.woff2") format("woff2");
+}
+
+/* ============================================================
    Lumière Tree · 设计令牌
    参考「为什么有的网站显得廉价」的核心准则：
    - 1px 半透明细边，而非 2px 硬边

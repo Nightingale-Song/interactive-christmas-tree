@@ -6,15 +6,10 @@
     <meta name="theme-color" content="#030807" />
     <meta name="description" content="Lumière Tree — 交互式 3D 粒子圣诞树，支持手势控制、照片墙与许愿灯" />
     <title>Lumière Tree · 交互式 3D 圣诞树工坊</title>
+    <!-- 字体改为自托管，见 src/index.css 的 @font-face。
+         之前直连 Google Fonts，实测在受限网络下会把首屏拖到 25 秒，
+         因为外网样式表请求挂起时浏览器会一直等。自托管后完全无外部依赖。 -->
 
-    <!-- 字体：衬线标题 + 无衬线正文，建立视觉层次。
-         preconnect 减少握手延迟，display=swap 避免字体加载阻塞首屏。 -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Inter:wght@300;400;500;600;700&display=swap"
-      rel="stylesheet"
-    />
   </head>
   <body>
     <div id="root"></div>
