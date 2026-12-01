@@ -25,6 +25,8 @@ export interface ChristmasSceneHandle {
   zoomByGesture: (factor: number) => void;
   focusRandomPolaroid: () => void;
   flipFocusedPolaroid: () => void;
+  /** 退出照片聚焦。捏合、Esc、点空白处都走这里。 */
+  clearFocus: () => void;
 }
 
 interface ChristmasSceneProps {
@@ -149,6 +151,7 @@ export const ChristmasScene = React.forwardRef<ChristmasSceneHandle, ChristmasSc
       zoomByGesture: (factor: number) => void;
       focusRandomPolaroid: () => void;
       flipFocusedPolaroid: () => void;
+      clearFocus: () => void;
       rebuildTargets: () => void;
       syncWishes: (items: WishItem[]) => void;
       syncPolaroids: (items: PolaroidItem[]) => void;
@@ -162,6 +165,7 @@ export const ChristmasScene = React.forwardRef<ChristmasSceneHandle, ChristmasSc
       zoomByGesture: (factor) => sceneApiRef.current?.zoomByGesture(factor),
       focusRandomPolaroid: () => sceneApiRef.current?.focusRandomPolaroid(),
       flipFocusedPolaroid: () => sceneApiRef.current?.flipFocusedPolaroid(),
+      clearFocus: () => sceneApiRef.current?.clearFocus(),
     }));
 
     useEffect(() => {
@@ -851,6 +855,14 @@ export const ChristmasScene = React.forwardRef<ChristmasSceneHandle, ChristmasSc
           if (!rec) return;
           rec.flipTarget = rec.flipTarget === 0 ? Math.PI : 0;
           callbacksRef.current.onFocusPolaroidChange(rec.item, rec.flipTarget !== 0);
+        },
+        clearFocus: () => {
+          // 退出聚焦：把卡片交还给原有布局（轨道 / 照片墙），
+          // 同时把翻转角度归零，避免下次聚焦时还是背面朝上。
+          if (focusedIndex === null) return;
+          const rec = polaroidRecords[focusedIndex];
+          if (rec) rec.flipTarget = 0;
+          setFocusedIndex(null);
         },
         rebuildTargets,
         syncWishes,

@@ -233,6 +233,9 @@ export function App() {
 
   const switchShape = useCallback(
     (shape: TreeShapeId) => {
+      // 切形态前退出照片聚焦：聚焦卡片是贴在相机前面的，
+      // 不退出的话换成星云/爱心之后，它依然挂在正中央遮挡全部视野。
+      sceneRef.current?.clearFocus();
       setSettings((s) => ({
         ...s,
         shape,
@@ -301,6 +304,9 @@ export function App() {
 
       if (e.key === 'h' || e.key === 'H') {
         setSettings((s) => ({ ...s, uiHidden: !s.uiHidden }));
+      } else if (e.key === 'Escape') {
+        // 聚焦照片时 Esc 退出，这是用户的本能预期
+        sceneRef.current?.clearFocus();
       } else if (e.code === 'Space') {
         e.preventDefault();
         setSettings((s) => {
@@ -354,11 +360,13 @@ export function App() {
       if (!out.justCommitted) return;
 
       if (out.committedLabel === 'fist') {
+        // switchShape 内部已会退出聚焦，这里无需重复调用
         switchShape('tree');
       } else if (out.committedLabel === 'open') {
         switchShape('nebula');
       } else if (out.committedLabel === 'pinch') {
         if (focusedPolaroid) {
+          // 已聚焦：捏合 = 翻转
           sceneRef.current?.flipFocusedPolaroid();
         } else {
           sceneRef.current?.focusRandomPolaroid();
@@ -784,6 +792,14 @@ export function App() {
               onClick={() => sceneRef.current?.flipFocusedPolaroid()}
             >
               翻转 180°
+            </button>
+            {/* 必须有明确的退出方式：手势只能进不能出，没有这个按钮就再也退不回去 */}
+            <button
+              className="mini-btn"
+              onClick={() => sceneRef.current?.clearFocus()}
+              title="关闭照片（Esc / 点空白处 / 握拳 / 张开手掌）"
+            >
+              关闭 ✕
             </button>
           </div>
         )}
