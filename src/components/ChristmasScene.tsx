@@ -56,6 +56,11 @@ const PARTICLE_VERTEX = `
 
 const PARTICLE_FRAGMENT = `
   uniform float uTime;
+  // 聚焦照片时的背景虚化强度 0..1。
+  // 不做真实散景采样（额外深度渲染在万级粒子上太贵，且 Points 的深度
+  // 无法被 MeshDepthMaterial 正确写入），改用「光晕扩散 + 整体压暗」模拟散焦：
+  // 散焦的光点是变大、变软、变淡，这正是人眼识别景深的依据。
+  uniform float uDefocus;
   varying vec3 vColor;
   varying float vPhase;
   void main() {
@@ -63,13 +68,30 @@ const PARTICLE_FRAGMENT = `
     float d = length(c);
     if (d > 0.5) discard;
 
-    float core = 1.0 - smoothstep(0.0, 0.25, d);
-    float halo = 1.0 - smoothstep(0.0, 0.5, d);
+    // 虚化时缩小硬核、扩大柔晕，让光点从「星点」变成「圆斑」
+    float coreRadius = mix(0.25, 0.06, uDefocus);
+    float haloRadius = mix(0.5, 0.5, uDefocus);
+
+    float core = 1.0 - smoothstep(0.0, coreRadius, d);
+    float halo = 1.0 - smoothstep(0.0, haloRadius, d);
+
+    // 虚化时用更平滑的衰减曲线，避免圆斑边缘出现硬圈
+    if (uDefocus > 0.001) {
+      halo = pow(halo, 1.0 + uDefocus * 0.85);
+    }
+
     float twinkle = 0.72 + 0.35 * sin(uTime * 3.2 + vPhase * 20.0)
                          * cos(uTime * 1.9 + vPhase * 7.0);
+    // 虚化时降低闪烁，背景不该抢焦点
+    twinkle = mix(twinkle, 1.0, uDefocus * 0.7);
 
     vec3 col = vColor * (0.95 + twinkle * 0.55) + vec3(1.0, 0.98, 0.92) * core * 0.45;
     float alpha = halo * (0.68 + 0.32 * twinkle);
+
+    // 背景整体压暗，把视觉权重让给前景照片
+    alpha *= mix(1.0, 0.34, uDefocus);
+    col *= mix(1.0, 0.72, uDefocus);
+
     gl_FragColor = vec4(col, alpha);
   }
 `;
@@ -264,6 +286,8 @@ export const ChristmasScene = React.forwardRef<ChristmasSceneHandle, ChristmasSc
 
       const treeUniforms = {
         uTime: { value: 0 },
+        // 聚焦照片时的背景虚化程度，由动画循环平滑趋近目标值
+        uDefocus: { value: 0 },
       };
 
       const treeMat = new THREE.ShaderMaterial({
@@ -609,16 +633,20 @@ export const ChristmasScene = React.forwardRef<ChristmasSceneHandle, ChristmasSc
             color: '#ffffff',
             roughness: 0.55,
             metalness: 0.08,
+            // 卡片不参与场景雾，聚焦时才不会被背景的雾气一起冲淡
+            fog: false,
           });
           const backMat = new THREE.MeshStandardMaterial({
             color: '#ffffff',
             roughness: 0.65,
             metalness: 0.05,
+            fog: false,
           });
           const edgeMat = new THREE.MeshStandardMaterial({
             color: accent,
             metalness: 0.75,
             roughness: 0.25,
+            fog: false,
           });
 
           const frontPlane = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 2.62), frontMat);
@@ -903,6 +931,22 @@ export const ChristmasScene = React.forwardRef<ChristmasSceneHandle, ChristmasSc
 
         treeUniforms.uTime.value = elapsed;
         bloomPass.strength = cfg.bloomEnabled ? cfg.bloomStrength : 0;
+
+        // 聚焦照片时让背景虚化，退出时恢复。
+        // 用指数趋近而非直接赋值，避免状态切换时画面突变。
+        // 聚焦状态下泛光同时减弱，进一步把视觉重心交给前景照片。
+        const defocusTarget = focusedIndex !== null ? 1 : 0;
+        const defocusNow = treeUniforms.uDefocus.value;
+        treeUniforms.uDefocus.value =
+          defocusNow + (defocusTarget - defocusNow) * (1 - Math.exp(-dt * 6));
+        if (cfg.bloomEnabled) {
+          bloomPass.strength = cfg.bloomStrength * (1 - treeUniforms.uDefocus.value * 0.55);
+        }
+
+        // 飘雪与萤火同步压暗，否则只虚化粒子树、其余元素还亮着，画面会割裂
+        const bgDim = 1 - treeUniforms.uDefocus.value * 0.7;
+        snowMat.opacity = 0.72 * bgDim;
+        fireflyMat.opacity = 0.85 * bgDim;
 
         // 形变用的插值系数。收敛后仍需用于星标/礼盒的缩放过渡，故提到外面。
         const lerpAlpha = 1 - Math.exp(-dt * 4.2);
