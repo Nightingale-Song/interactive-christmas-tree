@@ -1,7 +1,7 @@
-import React, { useRef, useState } from 'react';
-import { ImagePlus, RotateCcw, Upload, X } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { History, ImagePlus, RotateCcw, Upload, X } from 'lucide-react';
 import { DEFAULT_POLAROIDS } from '../config/themes';
-import { compressImageFile } from '../core/storage';
+import { clearLegacyPolaroids, compressImageFile, loadLegacyPolaroids } from '../core/storage';
 import { PolaroidItem } from '../types';
 
 interface GalleryModalProps {
@@ -96,6 +96,24 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
     onUpdatePolaroids(next);
   };
 
+  /**
+   * 恢复上一次上传的相册。
+   *
+   * 场景：老版本把上传图存在 localStorage，新版内置照片更新后，
+   * 旧数据被挪到备份 key 让位。但用户之前上传的照片不该白丢，
+   * 这里读回备份供用户自行选择要不要恢复。
+   * 用 useMemo 避免每次渲染都读一遍 localStorage。
+   */
+  const legacy = useMemo(() => loadLegacyPolaroids(), []);
+  const handleRestoreLegacy = () => {
+    if (!legacy) return;
+    const count = legacy.filter((p) => p.imageDataUrl).length;
+    onUpdatePolaroids(legacy);
+    // 恢复成功后清掉备份，避免每次都提示
+    clearLegacyPolaroids();
+    setNotice(`已恢复上次上传的 ${count} 张照片。`);
+  };
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="glass-card modal-box gallery-modal" onClick={(e) => e.stopPropagation()}>
@@ -116,10 +134,21 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
             <button
               className="btn-ghost"
               onClick={() => onUpdatePolaroids(DEFAULT_POLAROIDS)}
+              title="恢复成网站当前内置的照片与文案"
             >
               <RotateCcw size={14} />
-              <span>全部还原</span>
+              <span>还原默认</span>
             </button>
+            {legacy && (
+              <button
+                className="btn-ghost"
+                onClick={handleRestoreLegacy}
+                title="找回你上一次在本机上传的照片"
+              >
+                <History size={14} />
+                <span>恢复上次上传</span>
+              </button>
+            )}
             <button className="icon-btn" onClick={onClose} aria-label="关闭">
               <X size={16} />
             </button>

@@ -54,40 +54,61 @@ try {
   await send('Page.reload');
   await sleep(7000);
 
-  // 检查 8 个照片资源是否都加载成功
-  const photoReqs = await ev(`(async () => {
-    const results = [];
-    for (let i = 1; i <= 8; i++) {
-      const u = '/photos/photo-' + i + '.jpg';
-      try {
-        const r = await fetch(u, { method: 'HEAD' });
-        results.push({ i, ok: r.ok, status: r.status });
-      } catch (e) {
-        results.push({ i, ok: false, err: String(e).slice(0, 80) });
-      }
-    }
-    return results;
-  })()`);
-  const loaded = Array.isArray(photoReqs) ? photoReqs.filter(r => r.ok).length : 0;
-  check('8 张照片资源均可访问', loaded === 8, JSON.stringify(photoReqs));
-
-  // 打开相册，检查缩略图
+  // 打开相册，等缩略图全部加载完成再检查。
+  // 资源可达性与缩略图解码合并在同一次 evaluate 里：
+  // 必须先渲染出缩略图才能拿到带 BASE 前缀的真实路径，
+  // 线上部署在 /interactive-christmas-tree/ 子路径下，
+  // 写死 /photos/xxx.jpg 会 404 —— 那是测试写错，不是产品问题。
   const gallery = await ev(`(async () => {
     const btn = [...document.querySelectorAll('.pill-btn')].find(b => /相册管理/.test(b.innerText));
     btn?.click();
-    await new Promise(r => setTimeout(r, 1200));
+    await new Promise(r => setTimeout(r, 800));
+
+    const imgs = [...document.querySelectorAll('.gallery-thumb img')];
+    // 等所有图片加载完成，最多 15 秒。
+    // 之前没等就检查 naturalWidth，线上慢网络下会误判成「未解码」。
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline) {
+      if (imgs.every(im => im.complete)) break;
+      await new Promise(r => setTimeout(r, 200));
+    }
+    // complete 只代表加载结束，再用 decode() 确认真能解码
+    await Promise.all(imgs.map(im => im.decode().catch(() => null)));
+
     const items = [...document.querySelectorAll('.gallery-item')];
-    const imgs = items.map(el => el.querySelector('.gallery-thumb img')).filter(Boolean);
+    const srcs = imgs.map(im => im.getAttribute('src') || '');
+
+    // 从真实 src 反推 BASE 前缀，再逐个 HEAD 验证 8 个资源
+    const sample = srcs[0] || '/photos/photo-1.jpg';
+    const mm = sample.match(/^(.*\\/)photos\\//);
+    const base = mm ? mm[1] : '/';
+    const reqs = [];
+    for (let i = 1; i <= 8; i++) {
+      const u = base + 'photos/photo-' + i + '.jpg';
+      try {
+        const r = await fetch(u, { method: 'HEAD' });
+        reqs.push({ i, ok: r.ok, status: r.status });
+      } catch (e) {
+        reqs.push({ i, ok: false, err: String(e).slice(0, 60) });
+      }
+    }
+
     return {
       totalItems: items.length,
       withImg: imgs.length,
-      srcs: imgs.map(im => im.getAttribute('src')),
-      // 检查是否真的解码成功
+      srcs,
       decoded: imgs.filter(im => im.complete && im.naturalWidth > 0).length,
+      naturalWidths: imgs.map(im => im.naturalWidth),
+      reqs,
+      basePrefix: base,
     };
   })()`);
+
+  const loaded = Array.isArray(gallery.reqs) ? gallery.reqs.filter(r => r.ok).length : 0;
+  check('8 张照片资源均可访问', loaded === 8, `BASE=${gallery.basePrefix} · ${JSON.stringify(gallery.reqs)}`);
   check('相册 8 张缩略图全部显示', gallery.withImg === 8, JSON.stringify({ withImg: gallery.withImg, total: gallery.totalItems }));
-  check('缩略图全部成功解码', gallery.decoded === 8, `解码 ${gallery.decoded}/8`);
+  check('缩略图全部成功解码', gallery.decoded === 8,
+    `解码 ${gallery.decoded}/8 · 宽度=${JSON.stringify(gallery.naturalWidths)}`);
   check('缩略图路径正确', gallery.srcs && gallery.srcs.every(s => /photos\/photo-\d\.jpg/.test(s || '')), JSON.stringify(gallery.srcs?.slice(0, 3)));
 
   // 关闭相册，检查 3D 卡片是否渲染了照片（不是程序生成的插画）
@@ -129,8 +150,22 @@ try {
     JSON.stringify(colorStats));
 
   // 检查是否有资源加载失败
-  const photoFailed = failed.filter(f => String(f.errorText || '').length > 0).length;
-  check('无资源加载失败', photoFailed === 0, `${photoFailed} 个失败`);
+  // 只统计真正的加载失败。
+  // Network.loadingFailed 也会收录被取消的请求（net::ERR_ABORTED）——
+  // 比如图片被浏览器优化跳过、或页面跳转打断了未完成的请求，
+  // 这些都不代表资源不可用，误计入会造成假阳性。
+  const realFailed = failed.filter((f) => {
+    const t = String(f.errorText || '');
+    if (!t) return false;
+    if (t.includes('ERR_ABORTED')) return false;
+    return true;
+  });
+  const photoFailed = realFailed.filter((f) => {
+    const u = String(f.documentURL || '') + String(f.requestId || '');
+    return true;
+  }).length;
+  check('无资源加载失败', photoFailed === 0,
+    `${photoFailed} 个失败${realFailed.length ? ': ' + realFailed.slice(0, 3).map(f => f.errorText).join(' | ') : ''}`);
 
 } catch (e) {
   check('测试执行', false, String(e && e.message || e));
