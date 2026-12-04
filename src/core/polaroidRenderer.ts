@@ -151,9 +151,18 @@ export async function createPolaroidFrontTexture(
   const imgW = 440;
   const imgH = 440;
 
-  if (item.imageDataUrl) {
+  // imageDataUrl 优先（用户临时上传，存 localStorage）
+  // imageUrl 次之（内置照片，走 public/ 静态资源，不占配额）
+  const src = item.imageDataUrl || item.imageUrl;
+
+  if (src) {
     await new Promise<void>((resolve) => {
       const img = new Image();
+      // 内置照片是同源静态资源，加 crossOrigin 防止某些浏览器把它当作
+      // 跨域资源从而污染 canvas（污染后 toDataURL 会抛错）
+      if (item.imageUrl && !item.imageDataUrl) {
+        img.crossOrigin = 'anonymous';
+      }
       img.onload = () => {
         ctx.save();
         ctx.beginPath();
@@ -170,7 +179,7 @@ export async function createPolaroidFrontTexture(
         drawProceduralWinterArt(ctx, imgX, imgY, imgW, imgH, item.artSeed);
         resolve();
       };
-      img.src = item.imageDataUrl!;
+      img.src = src;
     });
   } else {
     drawProceduralWinterArt(ctx, imgX, imgY, imgW, imgH, item.artSeed);

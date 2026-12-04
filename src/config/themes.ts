@@ -118,9 +118,17 @@ export const DEFAULT_WISHES: WishItem[] = [
   },
 ];
 
+/**
+ * 静态资源前缀。
+ * GitHub Pages 把站点挂在 /<repo>/ 子路径下，写死 /photos/ 会 404。
+ * BASE_URL 由 Vite 按 base 配置注入，dev 是 '/'，build 是 '/interactive-christmas-tree/'。
+ */
+const BASE = import.meta.env.BASE_URL;
+
 export const DEFAULT_POLAROIDS: PolaroidItem[] = [
   {
     id: 'p-1',
+    imageUrl: `${BASE}photos/photo-1.jpg`,
     title: '初雪落松枝',
     wish: '雪花落在松针上的声音，是冬天写给大地的情书。',
     dateLabel: 'DEC · 24',
@@ -128,6 +136,7 @@ export const DEFAULT_POLAROIDS: PolaroidItem[] = [
   },
   {
     id: 'p-2',
+    imageUrl: `${BASE}photos/photo-2.jpg`,
     title: '炉火与热红酒',
     wish: '屋外风雪再大，屋里永远有一盏为你留着的暖灯。',
     dateLabel: 'DEC · 25',
@@ -135,6 +144,7 @@ export const DEFAULT_POLAROIDS: PolaroidItem[] = [
   },
   {
     id: 'p-3',
+    imageUrl: `${BASE}photos/photo-3.jpg`,
     title: '极光下的约定',
     wish: '愿我们在新的一年里，依然有勇气奔赴远方的山海。',
     dateLabel: 'WINTER',
@@ -142,6 +152,7 @@ export const DEFAULT_POLAROIDS: PolaroidItem[] = [
   },
   {
     id: 'p-4',
+    imageUrl: `${BASE}photos/photo-4.jpg`,
     title: '星夜巡游',
     wish: '抬头看看那颗最亮的星，它正替我向你眨眼睛。',
     dateLabel: 'XMAS EVE',
@@ -149,6 +160,7 @@ export const DEFAULT_POLAROIDS: PolaroidItem[] = [
   },
   {
     id: 'p-5',
+    imageUrl: `${BASE}photos/photo-5.jpg`,
     title: '金色铃铛',
     wish: '叮叮当，好运正在派送中，请查收你的冬日惊喜。',
     dateLabel: 'HOLIDAY',
@@ -156,6 +168,7 @@ export const DEFAULT_POLAROIDS: PolaroidItem[] = [
   },
   {
     id: 'p-6',
+    imageUrl: `${BASE}photos/photo-6.jpg`,
     title: '雪屋童话',
     wish: '愿每个认真生活的人，都能被世界温柔以待。',
     dateLabel: 'NEW YEAR',
@@ -163,6 +176,7 @@ export const DEFAULT_POLAROIDS: PolaroidItem[] = [
   },
   {
     id: 'p-7',
+    imageUrl: `${BASE}photos/photo-7.jpg`,
     title: '糖霜姜饼人',
     wish: '生活有时微苦，但别忘了给自己加一点甜。',
     dateLabel: 'SWEET',
@@ -170,6 +184,7 @@ export const DEFAULT_POLAROIDS: PolaroidItem[] = [
   },
   {
     id: 'p-8',
+    imageUrl: `${BASE}photos/photo-8.jpg`,
     title: '烟花倒计时',
     wish: '倒数三二一，把所有美好都定格在璀璨的这一刻。',
     dateLabel: '2026 -> 27',

@@ -140,11 +140,14 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
         )}
 
         <div className="gallery-grid">
-          {polaroids.map((item, idx) => (
+          {polaroids.map((item, idx) => {
+            // imageDataUrl 优先（用户临时上传），否则用内置静态图
+            const thumbSrc = item.imageDataUrl || item.imageUrl;
+            return (
             <div key={item.id} className="gallery-item">
               <div className="gallery-thumb">
-                {item.imageDataUrl ? (
-                  <img src={item.imageDataUrl} alt={item.title} />
+                {thumbSrc ? (
+                  <img src={thumbSrc} alt={item.title} />
                 ) : (
                   <div className="thumb-placeholder">
                     <span>冬日绘景 #{item.artSeed}</span>
@@ -184,7 +187,8 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                 placeholder="背面明信片寄语"
               />
             </div>
-          ))}
+            );
+          })}
         </div>
 
         <input

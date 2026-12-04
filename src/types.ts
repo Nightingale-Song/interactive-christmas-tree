@@ -38,7 +38,18 @@ export interface PolaroidItem {
   title: string;
   wish: string;
   dateLabel: string;
-  imageDataUrl?: string; // custom uploaded/dropped image
+  /**
+   * 用户上传/拖入的图片（base64 data URL，存 localStorage）。
+   * 与 imageUrl 二选一，优先级更高。
+   */
+  imageDataUrl?: string;
+  /**
+   * 内置图片的静态资源路径（如 /photos/photo-1.jpg）。
+   *
+   * 内置照片放 public/ 由浏览器缓存，不占 localStorage 配额——
+   * 8 张 base64 照片约 1.4MB，接近 5MB 上限，且每个访客都要重传一遍。
+   */
+  imageUrl?: string;
   artSeed: number;       // procedural winter illustration seed
 }
 

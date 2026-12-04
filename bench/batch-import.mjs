@@ -149,11 +149,21 @@ try {
 
   const result2 = await ev(`(() => {
     const items = [...document.querySelectorAll('.gallery-item')];
-    const withImg = items.filter(el => el.querySelector('.gallery-thumb img')).length;
+    const imgs = items.map(el => el.querySelector('.gallery-thumb img')).filter(Boolean);
     const notice = document.querySelector('.gallery-notice');
-    return { itemsWithImage: withImg, noticeText: notice ? notice.innerText.trim() : null };
+    // 现在默认有 8 张内置照片，导入 3 张后总数仍是 8。
+    // 正确的判据是「前 3 张换成了 data: URL（用户上传）」，后 5 张仍是 /photos/ 内置图。
+    const dataUrls = imgs.filter(im => (im.getAttribute('src') || '').startsWith('data:'));
+    const builtin = imgs.filter(im => (im.getAttribute('src') || '').includes('/photos/'));
+    return {
+      totalImgs: imgs.length,
+      userUploaded: dataUrls.length,
+      builtinRemaining: builtin.length,
+      noticeText: notice ? notice.innerText.trim() : null,
+    };
   })()`);
-  check('选 3 张时导入 3 张', result2.itemsWithImage === 3, `导入 ${result2.itemsWithImage} 张`);
+  check('选 3 张时导入 3 张（前 3 张换成上传图）', result2.userUploaded === 3,
+    `上传 ${result2.userUploaded} 张 / 内置 ${result2.builtinRemaining} 张 / 共 ${result2.totalImgs}`);
   check('选 3 张时提示成功', !!result2.noticeText && /成功导入\s*3/.test(result2.noticeText),
     result2.noticeText || '(无提示)');
 
@@ -165,10 +175,13 @@ try {
     btn?.click();
     return new Promise(r => setTimeout(() => {
       const items = [...document.querySelectorAll('.gallery-item')];
-      r({ withImg: items.filter(el => el.querySelector('.gallery-thumb img')).length });
-    }, 800));
+      const imgs = items.map(el => el.querySelector('.gallery-thumb img')).filter(Boolean);
+      const dataUrls = imgs.filter(im => (im.getAttribute('src') || '').startsWith('data:'));
+      r({ withImg: imgs.length, userUploaded: dataUrls.length });
+    }, 900));
   })()`);
-  check('刷新后照片仍在（持久化正常）', persisted.withImg === 3, `刷新后 ${persisted.withImg} 张`);
+  check('刷新后上传的 3 张仍在（持久化正常）', persisted.userUploaded === 3,
+    `刷新后上传 ${persisted.userUploaded} 张 / 共 ${persisted.withImg} 张`);
 
 } catch (e) {
   check('测试执行', false, String(e && e.message || e));
