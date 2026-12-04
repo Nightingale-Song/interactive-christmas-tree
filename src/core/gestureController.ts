@@ -23,6 +23,19 @@ export interface FilteredGestureOutput {
   palmY: number;
   pinchDist: number;
   justCommitted: boolean;
+  /**
+   * 捏合距离的变化方向。
+   *
+   * 用「方向」而不是「动作次数」来驱动翻面，是因为真实捏合时
+   * 人手的松放间隔很短（100~200ms），而状态机要求松手满 150ms
+   * 才算退出 pinch 状态，导致第二次捏合常被吞掉 —— 表现为翻不动。
+   *
+   * 方向信号连续、不依赖状态机重新提交，捏紧/松开各对应翻向一面。
+   * -1 = 正在捏紧（距离明显变小）
+   *  1 = 正在张开（距离明显变大）
+   *  0 = 无显著变化
+   */
+  pinchTrend: -1 | 0 | 1;
 }
 
 /**
@@ -125,12 +138,32 @@ export class GestureController {
   private lastPalmY = 0.5;
   private lastPinch = 1.0;
 
+  /**
+   * 捏合趋势检测状态。
+   *
+   * 思路：跟踪捏合距离的「极值点」。当距离从极大值明显收紧，
+   * 记为一次「捏紧」；从极小值明显张开，记为一次「松开」。
+   * 每次到达极值只触发一次，中间不需要松手离开手势状态。
+   *
+   * 相比「松手再捏」，这样即使手一直保持捏合姿态、
+   * 只是力度变化，也能稳定地来回翻面。
+   */
+  private pinchMinSeen = Infinity;
+  private pinchMaxSeen = -Infinity;
+  private pinchTrend: -1 | 0 | 1 = 0;
+  // 触发一次后必须反向越过这个幅度才允许再次触发，避免抖动
+  private readonly pinchTrendHysteresis = 0.16;
+
   update(reading: RawGestureReading | null, nowMs: number): FilteredGestureOutput {
     if (!reading) {
       if (nowMs - this.lastSeenHandMs > this.lostResetMs) {
         this.palmXFilter.reset();
         this.palmYFilter.reset();
         this.pinchFilter.reset();
+        // 手离开画面后重置趋势跟踪，下次靠近重新基线
+        this.pinchMinSeen = Infinity;
+        this.pinchMaxSeen = -Infinity;
+        this.pinchTrend = 0;
       }
       if (this.committed !== 'none' && nowMs - this.lastSeenHandMs > this.exitHoldMs) {
         this.committed = 'none';
@@ -145,6 +178,7 @@ export class GestureController {
         palmY: this.lastPalmY,
         pinchDist: this.lastPinch,
         justCommitted: false,
+        pinchTrend: 0,
       };
     }
 
@@ -152,6 +186,9 @@ export class GestureController {
     this.lastPalmX = this.palmXFilter.filter(reading.palmX, nowMs);
     this.lastPalmY = this.palmYFilter.filter(reading.palmY, nowMs);
     this.lastPinch = this.pinchFilter.filter(reading.pinchDist, nowMs);
+
+    // 只有处于捏合姿态时才跟踪趋势，避免其他手势的数值波动误触发
+    const currentPinchTrend = this.updatePinchTrend(reading.label === 'pinch');
 
     let justCommitted = false;
 
@@ -165,6 +202,7 @@ export class GestureController {
         palmY: this.lastPalmY,
         pinchDist: this.lastPinch,
         justCommitted: false,
+        pinchTrend: currentPinchTrend,
       };
     }
 
@@ -200,7 +238,54 @@ export class GestureController {
       palmY: this.lastPalmY,
       pinchDist: this.lastPinch,
       justCommitted,
+      pinchTrend: currentPinchTrend,
     };
+  }
+
+  /**
+   * 跟踪捏合距离的极值，识别「捏紧 / 张开」两个方向。
+   *
+   * 只在捏合姿态下工作。思路：
+   *   - 记录历史最小值和最大值
+   *   - 当前值相对极值反向变化超过滞后阈值时，判定为一次方向动作
+   *   - 触发后重置极值，必须反向到另一个极值才能再次触发
+   *
+   * 这样手不必离开画面或退出捏合状态，靠力度变化就能来回翻面。
+   */
+  private updatePinchTrend(isPinching: boolean): -1 | 0 | 1 {
+    if (!isPinching) {
+      this.pinchTrend = 0;
+      this.pinchMinSeen = Infinity;
+      this.pinchMaxSeen = -Infinity;
+      return 0;
+    }
+
+    const d = this.lastPinch;
+    if (d < this.pinchMinSeen) this.pinchMinSeen = d;
+    if (d > this.pinchMaxSeen) this.pinchMaxSeen = d;
+
+    // 从极大值明显收紧 → 捏紧方向
+    if (this.pinchMaxSeen - d > this.pinchTrendHysteresis) {
+      if (this.pinchTrend !== -1) {
+        this.pinchTrend = -1;
+        // 记下这个新低点作为下次判断的参照，避免反复触发
+        this.pinchMinSeen = d;
+        this.pinchMaxSeen = d;
+        return -1;
+      }
+    }
+
+    // 从极小值明显张开 → 张开方向
+    if (d - this.pinchMinSeen > this.pinchTrendHysteresis) {
+      if (this.pinchTrend !== 1) {
+        this.pinchTrend = 1;
+        this.pinchMinSeen = d;
+        this.pinchMaxSeen = d;
+        return 1;
+      }
+    }
+
+    return 0;
   }
 
   reset(): void {
@@ -211,5 +296,8 @@ export class GestureController {
     this.candidate = 'none';
     this.candidateStartMs = 0;
     this.cooldownUntilMs = 0;
+    this.pinchMinSeen = Infinity;
+    this.pinchMaxSeen = -Infinity;
+    this.pinchTrend = 0;
   }
 }

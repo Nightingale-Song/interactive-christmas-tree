@@ -53,7 +53,7 @@ const GESTURE_TEXT: Record<GestureLabel, string> = {
   none: '等待手势',
   fist: '✊ 握拳 · 聚合成树',
   open: '🖐 五指张开 · 炸裂照片墙',
-  pinch: '👌 捏合 · 抓取/翻转卡片',
+  pinch: '👌 捏合 · 捏紧/松开切换正反面',
   one: '☝️ 单指 · 切换主题',
   two: '✌️ 双指 · 开关飘雪',
   three: '🤟 三指 · 绽放烟花',
@@ -374,6 +374,21 @@ export function App() {
         lastPalmRef.current = null;
       }
 
+      /**
+       * 翻面改由「捏合方向」驱动，不再依赖重复触发 pinch 状态。
+       *
+       * 原因：真实捏合时人手的松放间隔往往只有 100~200ms，
+       * 而状态机要求松手满 150ms 才算退出，导致第二次捏合常被吞掉，
+       * 表现就是「只能翻到一面，再捏没反应」。
+       *
+       * 方向信号是连续的：捏得更紧翻一面，松开翻回另一面，
+       * 手不需要离开画面，也不需要退出捏合姿态。
+       * 这一段放在 justCommitted 判断之前，因为翻面不等状态切换。
+       */
+      if (focusedPolaroidRef.current && out.pinchTrend !== 0) {
+        sceneRef.current?.flipFocusedPolaroid();
+      }
+
       if (!out.justCommitted) return;
 
       if (out.committedLabel === 'fist') {
@@ -382,12 +397,9 @@ export function App() {
       } else if (out.committedLabel === 'open') {
         switchShape('nebula');
       } else if (out.committedLabel === 'pinch') {
-        // 读 ref 而不是 state：手势引擎持有的是启动时的旧闭包，
-        // 直接读 state 会永远看到 null，于是每次都重新聚焦、翻不了面。
-        if (focusedPolaroidRef.current) {
-          // 已聚焦：捏合 = 翻转
-          sceneRef.current?.flipFocusedPolaroid();
-        } else {
+        // 只在「尚未聚焦」时捏合才用于进入聚焦；
+        // 已聚焦时翻面交给上面的 pinchTrend 处理，避免一次捏合既翻面又切照片。
+        if (!focusedPolaroidRef.current) {
           sceneRef.current?.focusRandomPolaroid();
         }
       } else if (out.committedLabel === 'one') {
@@ -420,17 +432,23 @@ export function App() {
   useEffect(() => {
     if (!import.meta.env.DEV) return;
     const w = window as unknown as {
-      __injectGesture?: (label: string, justCommitted?: boolean) => void;
+      __injectGesture?: (
+        label: string,
+        justCommitted?: boolean,
+        pinchTrend?: -1 | 0 | 1,
+        pinchDist?: number,
+      ) => void;
     };
-    w.__injectGesture = (label, justCommitted = true) => {
+    w.__injectGesture = (label, justCommitted = true, pinchTrend = 0, pinchDist = 0.2) => {
       handleGestureOutput({
         committedLabel: label as GestureLabel,
         rawLabel: label as GestureLabel,
         confidence: 1,
         palmX: 0.5,
         palmY: 0.5,
-        pinchDist: 0.2,
+        pinchDist,
         justCommitted,
+        pinchTrend,
       });
     };
     return () => {
@@ -841,7 +859,7 @@ export function App() {
             <button
               className="mini-btn"
               onClick={() => sceneRef.current?.flipFocusedPolaroid()}
-              title="翻转看另一面（手势：捏合）"
+              title="翻转看另一面（手势：捏紧 / 松开）"
             >
               翻转
             </button>
@@ -891,7 +909,7 @@ export function App() {
               </div>
             ) : (
               <div className="gesture-legend">
-                ✊ 握拳聚合 · 🖐 张开炸裂 · 👌 捏合翻卡
+                ✊ 握拳聚合 · 🖐 张开炸裂 · 👌 捏紧/松开翻面
                 <br />
                 ☝️ 换主题 · ✌️ 开关雪 · 🤟 放烟花
               </div>

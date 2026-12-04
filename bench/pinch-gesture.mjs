@@ -69,26 +69,38 @@ try {
     return { title: t.split(' · ')[0], isBack: /背面/.test(t), isFront: /正面/.test(t), text: t };
   })()`;
 
-  // 第 1 次捏合：应进入聚焦（原逻辑：无聚焦 -> 聚焦）
+  // 第 1 次捏合：应进入聚焦（未聚焦 -> 聚焦）
   await ev(`(async () => { window.__injectGesture('pinch'); await new Promise(r=>setTimeout(r,900)); return true; })()`);
   const s1 = await ev(readHint);
   check('第 1 次捏合进入聚焦', s1 !== null, JSON.stringify(s1));
   check('首次聚焦显示正面', s1 && s1.isFront, JSON.stringify(s1));
 
-  // 第 2 次捏合：应翻到背面（这是修复的核心）
-  await ev(`(async () => { window.__injectGesture('pinch'); await new Promise(r=>setTimeout(r,900)); return true; })()`);
+  /**
+   * 设计变更说明：
+   * 翻面已改由 pinchTrend（捏合方向）驱动，不再靠重复触发 pinch 状态。
+   * 原因见 App.tsx 注释——真实捏合的松放间隔常 < 150ms，会被状态机吞掉。
+   * 因此这里改为验证：已聚焦时再次触发 pinch（带方向信号）能翻面，
+   * 而单纯重复 pinch（无方向）不会误切换照片。
+   */
+  // 无方向信号的重复 pinch：不应切换照片
+  await ev(`(async () => { window.__injectGesture('pinch', true, 0, 0.3); await new Promise(r=>setTimeout(r,800)); return true; })()`);
+  const s1b = await ev(readHint);
+  check('重复捏合不误切换照片', s1b && s1 && s1b.title === s1.title, `${s1?.title} -> ${s1b?.title}`);
+
+  // 带方向信号：翻到背面
+  await ev(`(async () => { window.__injectGesture('pinch', false, -1, 0.2); await new Promise(r=>setTimeout(r,1000)); return true; })()`);
   const s2 = await ev(readHint);
-  check('第 2 次捏合翻到背面（修复点）', s2 && s2.isBack, JSON.stringify(s2));
+  check('捏紧方向信号 → 翻到背面', s2 && s2.isBack, JSON.stringify(s2));
 
-  // 第 3 次捏合：应翻回正面
-  await ev(`(async () => { window.__injectGesture('pinch'); await new Promise(r=>setTimeout(r,900)); return true; })()`);
+  // 反向信号：翻回正面
+  await ev(`(async () => { window.__injectGesture('pinch', false, 1, 0.5); await new Promise(r=>setTimeout(r,1000)); return true; })()`);
   const s3 = await ev(readHint);
-  check('第 3 次捏合翻回正面', s3 && s3.isFront, JSON.stringify(s3));
+  check('张开方向信号 → 翻回正面', s3 && s3.isFront, JSON.stringify(s3));
 
-  // 第 4 次：再翻到背面，确认可持续
-  await ev(`(async () => { window.__injectGesture('pinch'); await new Promise(r=>setTimeout(r,900)); return true; })()`);
+  // 再翻一次确认可持续
+  await ev(`(async () => { window.__injectGesture('pinch', false, -1, 0.2); await new Promise(r=>setTimeout(r,1000)); return true; })()`);
   const s4 = await ev(readHint);
-  check('第 4 次捏合再翻到背面（可持续来回）', s4 && s4.isBack, JSON.stringify(s4));
+  check('可持续来回翻面', s4 && s4.isBack, JSON.stringify(s4));
 
   // 同一张照片不应被切换成别的：确认 title 没变
   const sameTitle = s1 && s4 && s1.title === s4.title;
