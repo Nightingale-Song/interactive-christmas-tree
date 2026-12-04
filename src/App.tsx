@@ -107,6 +107,17 @@ export function App() {
     flipped: boolean;
   } | null>(null);
 
+  /**
+   * focusedPolaroid 的镜像。
+   *
+   * 手势引擎在 start() 时按值持有 onUpdate 回调，之后不会再更新。
+   * 如果回调直接读 focusedPolaroid 这个 state，它会永远看到启动那一刻的值（null），
+   * 导致「聚焦后捏合永远走聚焦分支、翻不了面」。
+   * 用 ref 让回调读到的始终是最新状态，且不让回调因依赖变化而重建。
+   */
+  const focusedPolaroidRef = useRef(focusedPolaroid);
+  focusedPolaroidRef.current = focusedPolaroid;
+
   const [cameraOpen, setCameraOpen] = useState(false);
   const [gestureStatus, setGestureStatus] = useState<'idle' | 'loading' | 'active' | 'error'>('idle');
   const [gestureError, setGestureError] = useState<string>('');
@@ -371,7 +382,9 @@ export function App() {
       } else if (out.committedLabel === 'open') {
         switchShape('nebula');
       } else if (out.committedLabel === 'pinch') {
-        if (focusedPolaroid) {
+        // 读 ref 而不是 state：手势引擎持有的是启动时的旧闭包，
+        // 直接读 state 会永远看到 null，于是每次都重新聚焦、翻不了面。
+        if (focusedPolaroidRef.current) {
           // 已聚焦：捏合 = 翻转
           sceneRef.current?.flipFocusedPolaroid();
         } else {
@@ -390,8 +403,40 @@ export function App() {
         sceneRef.current?.launchFirework();
       }
     },
-    [focusedPolaroid, switchShape],
+    // 不再依赖 focusedPolaroid：改为读 focusedPolaroidRef，
+    // 这样回调在组件生命周期内保持稳定，手势引擎不会持有过期闭包。
+    [switchShape],
   );
+
+  /**
+   * 把真实的手势回调暴露到 window，仅在开发模式。
+   *
+   * 原因：手势引擎持有的是这个回调本身，任何「点按钮」的测试都绕过了它，
+   * 无法发现闭包过期这类问题。暴露后可以用
+   *   window.__injectGesture('pinch')
+   * 精确模拟「捏合被识别」的那一刻，走的是与真实手势完全相同的代码路径。
+   * 生产构建里这段会被 tree-shake 掉（import.meta.env.DEV 为 false）。
+   */
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    const w = window as unknown as {
+      __injectGesture?: (label: string, justCommitted?: boolean) => void;
+    };
+    w.__injectGesture = (label, justCommitted = true) => {
+      handleGestureOutput({
+        committedLabel: label as GestureLabel,
+        rawLabel: label as GestureLabel,
+        confidence: 1,
+        palmX: 0.5,
+        palmY: 0.5,
+        pinchDist: 0.2,
+        justCommitted,
+      });
+    };
+    return () => {
+      delete w.__injectGesture;
+    };
+  }, [handleGestureOutput]);
 
   /** 启动摄像头 + 手势引擎。抽出来给手动点击和自动启动共用。 */
   const startCameraGesture = useCallback(() => {
@@ -789,15 +834,23 @@ export function App() {
         {/* Polaroid Focus Hint */}
         {focusedPolaroid && (
           <div className="glass-card polaroid-focus-hint">
-            <span>
-              正在查看「{focusedPolaroid.item.title}」·{' '}
-              {focusedPolaroid.flipped ? '明信片背面寄语' : '拍立得正面'}
+            <span className="polaroid-hint-label">
+              {focusedPolaroid.item.title} ·{' '}
+              {focusedPolaroid.flipped ? '背面寄语' : '正面'}
             </span>
             <button
               className="mini-btn"
               onClick={() => sceneRef.current?.flipFocusedPolaroid()}
+              title="翻转看另一面（手势：捏合）"
             >
-              翻转 180°
+              翻转
+            </button>
+            <button
+              className="mini-btn"
+              onClick={() => sceneRef.current?.focusNextPolaroid()}
+              title="看下一张照片"
+            >
+              下一张
             </button>
             {/* 必须有明确的退出方式：手势只能进不能出，没有这个按钮就再也退不回去 */}
             <button

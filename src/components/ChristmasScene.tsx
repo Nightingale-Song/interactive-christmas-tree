@@ -24,6 +24,7 @@ export interface ChristmasSceneHandle {
   rotateByGesture: (dx: number, dy: number) => void;
   zoomByGesture: (factor: number) => void;
   focusRandomPolaroid: () => void;
+  focusNextPolaroid: () => void;
   flipFocusedPolaroid: () => void;
   /** 退出照片聚焦。捏合、Esc、点空白处都走这里。 */
   clearFocus: () => void;
@@ -172,6 +173,7 @@ export const ChristmasScene = React.forwardRef<ChristmasSceneHandle, ChristmasSc
       rotateByGesture: (dx: number, dy: number) => void;
       zoomByGesture: (factor: number) => void;
       focusRandomPolaroid: () => void;
+      focusNextPolaroid: () => void;
       flipFocusedPolaroid: () => void;
       clearFocus: () => void;
       rebuildTargets: () => void;
@@ -186,6 +188,7 @@ export const ChristmasScene = React.forwardRef<ChristmasSceneHandle, ChristmasSc
       rotateByGesture: (dx, dy) => sceneApiRef.current?.rotateByGesture(dx, dy),
       zoomByGesture: (factor) => sceneApiRef.current?.zoomByGesture(factor),
       focusRandomPolaroid: () => sceneApiRef.current?.focusRandomPolaroid(),
+      focusNextPolaroid: () => sceneApiRef.current?.focusNextPolaroid(),
       flipFocusedPolaroid: () => sceneApiRef.current?.flipFocusedPolaroid(),
       clearFocus: () => sceneApiRef.current?.clearFocus(),
     }));
@@ -871,10 +874,22 @@ export const ChristmasScene = React.forwardRef<ChristmasSceneHandle, ChristmasSc
         },
         focusRandomPolaroid: () => {
           if (polaroidRecords.length === 0) return;
+          const total = polaroidRecords.length;
+          // 已聚焦则顺序轮转，否则随机挑一张。
+          // 原来未聚焦时固定取第 0 张，配合 clearFocus 的重置行为，
+          // 用户每次看图都落在同一张的同一面，像是「翻不动」。
           const nextIdx =
             focusedIndex === null
-              ? 0
-              : (focusedIndex + 1) % polaroidRecords.length;
+              ? Math.floor(Math.random() * total)
+              : (focusedIndex + 1) % total;
+          setFocusedIndex(nextIdx);
+        },
+        /** 聚焦下一张：与手势捏合配套，便于轮着看完全部照片 */
+        focusNextPolaroid: () => {
+          if (polaroidRecords.length === 0) return;
+          const total = polaroidRecords.length;
+          const nextIdx =
+            focusedIndex === null ? 0 : (focusedIndex + 1) % total;
           setFocusedIndex(nextIdx);
         },
         flipFocusedPolaroid: () => {
