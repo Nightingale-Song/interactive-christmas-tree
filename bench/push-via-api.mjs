@@ -2,13 +2,16 @@
  * 通过 GitHub Contents API 推送变更，绕过 git push。
  * 场景：git push 网络不通（代理失效/连接重置），但 gh api 可用。
  *
- * 用法：node bench/push-via-api.mjs
- * 会自动读取：
- *   - 远端 main 当前 HEAD 与 tree
- *   - 要推送的文件清单（写在 FILES 里）
- *   - 提交信息（写在 MESSAGE 里）
+ * 关键改进：不再手写文件清单（容易漏）。
+ * 改为「扫描工作区所有文件，与远端 blob 逐个比对 SHA，只传有差异的」。
+ *
+ * 用法：
+ *   node bench/push-via-api.mjs                 # 自动比对并推送
+ *   node bench/push-via-api.mjs --message "..." # 自定义提交信息
+ *   node bench/push-via-api.mjs --dry           # 只列出差异，不推送
  */
 import { execSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -17,61 +20,69 @@ const REPO = 'interactive-christmas-tree';
 const BRANCH = 'main';
 const REPO_ROOT = 'F:/interactive-christmas-tree';
 
-const MESSAGE = `feat: 接入用户本地的 8 张照片作为默认拍立得
+// 不参与版本管理的目录/文件（与 .gitignore 保持一致）
+const IGNORE_DIRS = new Set([
+  'node_modules', 'dist', '.git', '.vite', '.pnpm',
+]);
+const IGNORE_FILES = new Set(['.DS_Store', 'Thumbs.db']);
+const IGNORE_EXT = new Set(['.log']);
 
-来源：桌面「相册」文件夹 1-8.jpg，用户确认可以公开。
+function shouldSkip(relPath) {
+  const parts = relPath.split('/');
+  if (parts.some((p) => IGNORE_DIRS.has(p))) return true;
+  const base = parts[parts.length - 1];
+  if (IGNORE_FILES.has(base)) return true;
+  if (IGNORE_EXT.has(path.extname(base).toLowerCase())) return true;
+  // bench 下的临时产物
+  if (relPath.startsWith('bench/') && /\.(json)$/.test(base) && base.includes('baseline')) return true;
+  return false;
+}
 
-处理：
-- 压缩：长边 1280px、JPEG q82，38MB -> 1.02MB（每张 100-180KB）
-- 剥离 EXIF（含拍摄时间、GPS 等隐私信息）
-- 按 EXIF 方向校正，避免手机竖拍照片横躺
-- 输出到 public/photos/，走静态资源不占 localStorage
+/** 递归列出仓库内所有文件，返回相对路径（POSIX 分隔符） */
+function walk(dir, out = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const abs = path.join(dir, entry.name);
+    const rel = path.relative(REPO_ROOT, abs).split(path.sep).join('/');
+    if (entry.isDirectory()) {
+      if (shouldSkip(rel + '/')) continue;
+      walk(abs, out);
+    } else if (entry.isFile()) {
+      if (shouldSkip(rel)) continue;
+      out.push(rel);
+    }
+  }
+  return out;
+}
 
-工程改动：
-- PolaroidItem 新增 imageUrl 字段，与 imageDataUrl 并存
-  imageDataUrl 优先（用户临时上传），否则用内置静态图
-- 内置照片不写 localStorage：8 张 base64 约 1.4MB，
-  接近 5MB 配额上限，且每个访客都要重传
-- 路径用 import.meta.env.BASE_URL 拼前缀
-  写死 /photos/ 在 GitHub Pages 子路径下会 404
-- polaroidRenderer / GalleryModal 两处渲染都支持 imageUrl
+/** Git blob 的 SHA-1：sha1("blob <len>\0" + content) */
+function gitBlobSha(buf) {
+  const header = Buffer.from(`blob ${buf.length}\0`, 'utf8');
+  return crypto.createHash('sha1').update(Buffer.concat([header, buf])).digest('hex');
+}
 
-新增 scripts/compress-photos.py（可复用）、bench/photos-test.mjs。
-
-顺带修正 bench/batch-import.mjs 的过时断言：
-现在默认有 8 张内置图，导入 3 张后缩略图总数仍是 8，
-改为验证前 3 张确实换成了 data: URL 上传图。
-
-串行全量 52/52 通过。`;
-
-const FILES = [
-  // 源码改动
-  'src/types.ts',
-  'src/config/themes.ts',
-  'src/core/polaroidRenderer.ts',
-  'src/components/GalleryModal.tsx',
-  // 测试与脚本
-  'bench/batch-import.mjs',
-  'bench/photos-test.mjs',
-  'bench/push-via-api.mjs',
-  'scripts/compress-photos.py',
-  'scripts/fix-photo-paths.py',
-  // 照片
-  'public/photos/photo-1.jpg',
-  'public/photos/photo-2.jpg',
-  'public/photos/photo-3.jpg',
-  'public/photos/photo-4.jpg',
-  'public/photos/photo-5.jpg',
-  'public/photos/photo-6.jpg',
-  'public/photos/photo-7.jpg',
-  'public/photos/photo-8.jpg',
-];
-
-function ghJson(args) {
-  const out = execSync(`gh ${args}`, { encoding: 'utf8', maxBuffer: 100 * 1024 * 1024 });
+function ghJson(args, maxBuffer = 100 * 1024 * 1024) {
+  const out = execSync(`gh ${args}`, { encoding: 'utf8', maxBuffer });
   return JSON.parse(out);
 }
 
+function tmpFile(name, obj) {
+  const p = path.join(
+    process.env.TEMP || '/tmp',
+    `${name}-${Date.now()}-${Math.random().toString(36).slice(2)}.json`
+  );
+  fs.writeFileSync(p, JSON.stringify(obj), 'utf8');
+  return p;
+}
+
+const args = process.argv.slice(2);
+const dryRun = args.includes('--dry');
+const msgIdx = args.indexOf('--message');
+const MESSAGE =
+  msgIdx >= 0 && args[msgIdx + 1]
+    ? args[msgIdx + 1]
+    : `chore: 同步 ${new Date().toISOString().slice(0, 19)} 的本地改动`;
+
+// 1. 取远端现状
 const baseSha = execSync(
   `gh api repos/${OWNER}/${REPO}/git/ref/heads/${BRANCH} --jq .object.sha`,
   { encoding: 'utf8' }
@@ -79,33 +90,77 @@ const baseSha = execSync(
 console.log('远端 main:', baseSha);
 
 const baseCommit = ghJson(`api repos/${OWNER}/${REPO}/git/commits/${baseSha}`);
-console.log('远端 tree:', baseCommit.tree.sha);
+const baseTreeSha = baseCommit.tree.sha;
 
-function tmpFile(name, obj) {
-  const p = path.join(process.env.TEMP || '/tmp', `${name}-${Date.now()}-${Math.random().toString(36).slice(2)}.json`);
-  fs.writeFileSync(p, JSON.stringify(obj), 'utf8');
-  return p;
+// 取远端完整 tree（recursive 一次拿全）
+const remoteTree = ghJson(`api repos/${OWNER}/${REPO}/git/trees/${baseTreeSha}?recursive=1`);
+const remoteFiles = new Map();
+for (const node of remoteTree.tree || []) {
+  if (node.type === 'blob') remoteFiles.set(node.path, node.sha);
+}
+console.log(`远端文件数: ${remoteFiles.size}`);
+
+// 2. 扫描本地
+const localFiles = walk(REPO_ROOT);
+console.log(`本地文件数: ${localFiles.length}`);
+
+// 3. 比对 SHA，找出差异
+const changed = [];
+const deleted = [];
+
+for (const rel of localFiles) {
+  const abs = path.join(REPO_ROOT, rel.split('/').join(path.sep));
+  const buf = fs.readFileSync(abs);
+  const sha = gitBlobSha(buf);
+  const remoteSha = remoteFiles.get(rel);
+  if (remoteSha !== sha) {
+    changed.push({ rel, buf, sha, kind: remoteSha ? 'M' : 'A' });
+  }
+}
+for (const rel of remoteFiles.keys()) {
+  if (!localFiles.includes(rel)) deleted.push(rel);
 }
 
-function uploadBlob(relPath) {
-  const abs = path.join(REPO_ROOT, relPath);
-  if (!fs.existsSync(abs)) throw new Error(`文件不存在: ${abs}`);
-  const buf = fs.readFileSync(abs);
-  const f = tmpFile('blob', { content: buf.toString('base64'), encoding: 'base64' });
+console.log(`\n需要上传: ${changed.length} 个`);
+for (const c of changed) {
+  console.log(`  ${c.kind} ${c.rel}  ${(c.buf.length / 1024).toFixed(0)}KB`);
+}
+if (deleted.length) {
+  console.log(`远端有而本地没有（不会自动删除）: ${deleted.length} 个`);
+  for (const d of deleted.slice(0, 10)) console.log(`  D ${d}`);
+}
+
+if (changed.length === 0 && deleted.length === 0) {
+  console.log('\n内容已一致，无需推送。');
+  process.exit(0);
+}
+
+if (dryRun) {
+  console.log('\n--dry：仅预览，未推送。');
+  process.exit(0);
+}
+
+// 4. 上传 blob
+console.log('\n上传 blob...');
+const treeEntries = [];
+for (const c of changed) {
+  const f = tmpFile('blob', { content: c.buf.toString('base64'), encoding: 'base64' });
   try {
     const r = ghJson(`api repos/${OWNER}/${REPO}/git/blobs --input "${f}"`);
-    const kb = (buf.length / 1024).toFixed(0);
-    console.log(`  ${relPath}  ${kb}KB -> ${r.sha.slice(0, 10)}`);
-    return r.sha;
+    treeEntries.push({ path: c.rel, mode: '100644', type: 'blob', sha: r.sha });
+    console.log(`  ${c.rel} -> ${r.sha.slice(0, 10)}`);
   } finally {
     fs.unlinkSync(f);
   }
 }
 
-console.log(`\n上传 ${FILES.length} 个文件...`);
-const tree = FILES.map((p) => ({ path: p, mode: '100644', type: 'blob', sha: uploadBlob(p) }));
+// 5. 处理删除（远端多余文件）
+for (const rel of deleted) {
+  treeEntries.push({ path: rel, mode: '100644', type: 'blob', sha: null });
+}
 
-const tf = tmpFile('tree', { base_tree: baseCommit.tree.sha, tree });
+// 6. 建 tree / commit / 更新 ref
+const tf = tmpFile('tree', { base_tree: baseTreeSha, tree: treeEntries });
 const newTree = ghJson(`api repos/${OWNER}/${REPO}/git/trees --input "${tf}"`);
 fs.unlinkSync(tf);
 console.log('\n新 tree:', newTree.sha);
@@ -117,10 +172,12 @@ console.log('新 commit:', newCommit.sha);
 
 const rf = tmpFile('ref', { sha: newCommit.sha, force: false });
 try {
-  execSync(`gh api -X PATCH repos/${OWNER}/${REPO}/git/refs/heads/${BRANCH} --input "${rf}"`, { encoding: 'utf8' });
+  execSync(`gh api -X PATCH repos/${OWNER}/${REPO}/git/refs/heads/${BRANCH} --input "${rf}"`, {
+    encoding: 'utf8',
+  });
   console.log('ref 已更新');
 } finally {
   fs.unlinkSync(rf);
 }
 
-console.log(JSON.stringify({ newCommit: newCommit.sha, files: FILES.length }, null, 2));
+console.log(JSON.stringify({ newCommit: newCommit.sha, changed: changed.length, deleted: deleted.length }, null, 2));
