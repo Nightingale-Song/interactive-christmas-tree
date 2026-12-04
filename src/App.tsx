@@ -212,10 +212,16 @@ export function App() {
     saveWishes(next);
   }, []);
 
-  const updatePolaroids = useCallback((next: PolaroidItem[]) => {
-    setPolaroids(next);
-    savePolaroids(next);
-  }, []);
+  const updatePolaroids = useCallback(
+    (next: PolaroidItem[]) => {
+      setPolaroids(next);
+      // 保存失败要说出来：否则用户以为导入成功，刷新后照片全丢
+      if (!savePolaroids(next)) {
+        showToast('照片已装入，但本地存储已满，刷新后会丢失。建议减少张数或换小一点的图。');
+      }
+    },
+    [showToast],
+  );
 
   const switchTheme = useCallback(
     (themeId: ThemeId) => {

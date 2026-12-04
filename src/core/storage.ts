@@ -57,11 +57,18 @@ export function loadPolaroids(): PolaroidItem[] {
   }
 }
 
-export function savePolaroids(items: PolaroidItem[]): void {
+/**
+ * 保存相册。返回是否成功——
+ * localStorage 有配额上限（通常 5MB），超出会抛 QuotaExceededError。
+ * 原来这里静默吞掉异常，用户看到导入成功、刷新后却全没了。
+ * 改成返回布尔值，让调用方能如实告知。
+ */
+export function savePolaroids(items: PolaroidItem[]): boolean {
   try {
     localStorage.setItem(POLAROIDS_KEY, JSON.stringify(items));
+    return true;
   } catch {
-    // ignore quota errors
+    return false;
   }
 }
 

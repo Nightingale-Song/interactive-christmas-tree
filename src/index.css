@@ -896,6 +896,22 @@ body,
   color: var(--ink-400);
 }
 
+/* 相册内的操作反馈条，替代粗暴的 alert */
+.gallery-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--hairline-accent);
+  background: rgba(var(--accent-rgb), 0.09);
+  color: var(--accent);
+  font-size: 12px;
+  line-height: 1.5;
+  animation: fadeSlide var(--dur-base) var(--ease-out);
+}
+
 .gallery-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));

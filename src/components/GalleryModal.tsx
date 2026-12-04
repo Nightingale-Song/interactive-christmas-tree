@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import { ImagePlus, RotateCcw, Upload, X } from 'lucide-react';
 import { DEFAULT_POLAROIDS } from '../config/themes';
 import { compressImageFile } from '../core/storage';
@@ -20,20 +20,55 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
   const batchInputRef = useRef<HTMLInputElement>(null);
   const singleInputRef = useRef<HTMLInputElement>(null);
   const targetIdxRef = useRef<number>(0);
+  // 用内嵌提示条代替 alert，保持视觉一致且不打断操作
+  const [notice, setNotice] = useState<string>('');
+  const [importing, setImporting] = useState(false);
 
-  const handleBatchUpload = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
+  const handleBatchUpload = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+
+    // 关键：FileList 是绑定在 <input> 上的活对象。
+    // onChange 里只要把 e.target.value 置空，这个 FileList 就立刻变成空，
+    // 而下面的 for-await 循环在第一次 await 之后才去读 files[1]、files[2]，
+    // 那时已经取不到文件了 —— 这就是「批量导入只能进一张」的根因。
+    // 所以在任何异步操作之前，先把文件快照成普通数组。
+    const files = Array.from(fileList);
+
     const next = [...polaroids];
     const limit = Math.min(files.length, next.length);
-    for (let i = 0; i < limit; i++) {
-      try {
-        const dataUrl = await compressImageFile(files[i]);
-        next[i] = { ...next[i], imageDataUrl: dataUrl };
-      } catch {
-        // skip invalid image
+    let ok = 0;
+    let failed = 0;
+
+    setNotice('');
+    setImporting(true);
+    try {
+      for (let i = 0; i < limit; i++) {
+        try {
+          const dataUrl = await compressImageFile(files[i]);
+          next[i] = { ...next[i], imageDataUrl: dataUrl };
+          ok++;
+        } catch {
+          failed++;
+        }
       }
+    } finally {
+      setImporting(false);
     }
+
     onUpdatePolaroids(next);
+
+    // 超出相册容量的部分要明确告知，不能静默丢弃
+    const overflow = files.length - limit;
+    if (overflow > 0) {
+      setNotice(
+        `相册共 ${next.length} 个位置，本次选择 ${files.length} 张：` +
+          `已导入 ${ok} 张，${overflow} 张超出容量未导入。`,
+      );
+    } else if (failed > 0) {
+      setNotice(`已导入 ${ok} 张，${failed} 张读取失败（可能不是有效图片）。`);
+    } else {
+      setNotice(`已成功导入 ${ok} 张照片。`);
+    }
   };
 
   const handleSingleUpload = async (files: FileList | null) => {
@@ -73,9 +108,10 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
             <button
               className="btn-ghost"
               onClick={() => batchInputRef.current?.click()}
+              disabled={importing}
             >
               <Upload size={14} />
-              <span>批量导入</span>
+              <span>{importing ? '导入中…' : '批量导入'}</span>
             </button>
             <button
               className="btn-ghost"
@@ -93,6 +129,15 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
         <p className="gallery-tip">
           提示：也可以直接把本地图片拖入网页任意位置，或复制图片后按 Ctrl+V 快速换图。展开照片墙后点击卡片可 180° 翻转查看明信片背面寄语。
         </p>
+
+        {notice && (
+          <div className="gallery-notice" role="status">
+            <span>{notice}</span>
+            <button className="icon-btn" onClick={() => setNotice('')} aria-label="关闭提示">
+              <X size={13} />
+            </button>
+          </div>
+        )}
 
         <div className="gallery-grid">
           {polaroids.map((item, idx) => (
