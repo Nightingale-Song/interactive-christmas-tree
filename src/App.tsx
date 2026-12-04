@@ -391,10 +391,23 @@ export function App() {
 
       if (!out.justCommitted) return;
 
+      /**
+       * 看照片时只锁住 open，仍允许 fist 退出。
+       *
+       * 捏合与「张开五指」在低分辨率摄像头下极易混淆：捏合时其余三指常半伸，
+       * 正好满足 open 的判定。一旦看照片时被误判成 open，画面整个切到星云、
+       * 照片被顶掉，用户体感是「手一松就炸了」。
+       *
+       * 握拳的误判风险低得多（需要四指全部收回），保留它作为退出方式，
+       * 这样看照片时仍可用握拳、Esc、或提示条按钮退出。
+       */
+      const browsingPhoto = focusedPolaroidRef.current !== null;
+
       if (out.committedLabel === 'fist') {
         // switchShape 内部已会退出聚焦，这里无需重复调用
         switchShape('tree');
       } else if (out.committedLabel === 'open') {
+        if (browsingPhoto) return; // 看照片时张开不炸裂，避免误判毁掉浏览
         switchShape('nebula');
       } else if (out.committedLabel === 'pinch') {
         // 只在「尚未聚焦」时捏合才用于进入聚焦；
